@@ -11,6 +11,7 @@ import (
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/tools/fs"
+	"github.com/estonshi/aperture-glados/internal/tools/plan"
 	"github.com/estonshi/aperture-glados/internal/tools/search"
 	"github.com/estonshi/aperture-glados/internal/tools/shell"
 )
@@ -45,6 +46,9 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 		kernel.WithTool(fs.Edit(ws)),
 		kernel.WithTool(search.Glob(ws)),
 		kernel.WithTool(search.Grep(ws)),
+		kernel.WithTool(plan.TodoWrite()),
+		kernel.WithTool(plan.AskUserQuestion()),
+		kernel.WithTool(plan.ExitPlanMode()),
 	}
 	if cfg.EnableBash {
 		sh := shell.NewManager(cfg.Workdir)
