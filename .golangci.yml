@@ -1,0 +1,30 @@
+version: "2"
+linters:
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        host-layer:
+          files:
+            - "**/cmd/**"
+            - "**/internal/cli/**"
+            - "**/internal/stdio/**"
+            - "**/internal/protocol/**"
+            - "**/internal/runtime/**"
+            - "!$test" # E2E 测试要用 providertest.ScriptProvider 构造 agent
+          deny:
+            - pkg: github.com/estonshi/aperture-potatos
+              desc: 宿主层只能通过 internal/potat 使用 potatOS（dev-docs/02-architecture.md §2）
+            - pkg: github.com/estonshi/aperture-glados/internal/core
+              desc: 宿主层只能通过 internal/potat 使用内核层（dev-docs/02-architecture.md §2）
+            - pkg: github.com/estonshi/aperture-glados/internal/tools
+              desc: 宿主层只能通过 internal/potat 使用内核层（dev-docs/02-architecture.md §2）
+            - pkg: github.com/estonshi/aperture-glados/internal/perm
+              desc: 宿主层只能通过 internal/potat 使用内核层（dev-docs/02-architecture.md §2）
+        config-pure:
+          files:
+            - "**/internal/config/**"
+          deny:
+            - pkg: github.com/estonshi/aperture-potatos
+              desc: config 是纯数据，转换成 potatOS 选项放在 internal/core（dev-docs/02-architecture.md §2）
