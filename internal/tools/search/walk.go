@@ -13,18 +13,18 @@ import (
 	"github.com/estonshi/aperture-glados/internal/tools/fs"
 )
 
-// resolveDir 把 path 参数变成相对工作目录的路径，空串表示工作目录本身。
-func resolveDir(ws *fs.Workspace, p string) (string, error) {
+// resolveDir 找出 path 参数落在哪个允许的目录里，空串表示工作目录本身。
+func resolveDir(ws *fs.Workspace, p string) (fs.Loc, error) {
 	if p == "" {
-		return ".", nil
+		return fs.Loc{Dir: ws.Dir(), Rel: "."}, nil
 	}
 	return ws.Resolve(p)
 }
 
-// walk 按 .gitignore / .ignore 列出 dir 下的文件，含隐藏文件但不进版本库目录；fn 返回 false 就停。
-func walk(ctx context.Context, ws *fs.Workspace, dir string, fn func(rel string) bool) error {
+// walk 按 .gitignore / .ignore 列出 loc 下的文件（绝对路径），含隐藏文件但不进版本库目录；fn 返回 false 就停。
+func walk(ctx context.Context, loc fs.Loc, fn func(abs string) bool) error {
 	queue := make(chan *gocodewalker.File, 256)
-	w := gocodewalker.NewFileWalker(filepath.Join(ws.Dir(), dir), queue)
+	w := gocodewalker.NewFileWalker(loc.Abs(), queue)
 	w.IncludeHidden = true
 	w.ExcludeDirectory = []string{".git", ".hg", ".svn"}
 	done := make(chan error, 1)
@@ -35,7 +35,7 @@ func walk(ctx context.Context, ws *fs.Workspace, dir string, fn func(rel string)
 		if stopped {
 			continue // 把队列读空，walker 才能结束
 		}
-		if ctx.Err() != nil || !fn(relTo(ws.Dir(), f.Location)) {
+		if ctx.Err() != nil || !fn(f.Location) {
 			stopped = true
 			w.Terminate()
 		}
@@ -57,14 +57,14 @@ func relTo(base, p string) string {
 	return p
 }
 
-// statDir 确认 path 指向目录；Grep 允许它是文件，由调用方先判断。
-func statDir(ws *fs.Workspace, rel, shown string) (os.FileInfo, error) {
-	root, err := ws.Root()
+// statDir 取 path 的状态；Glob 要求是目录，Grep 允许是文件，由调用方判断。
+func statDir(loc fs.Loc, shown string) (os.FileInfo, error) {
+	root, err := loc.Root()
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	fi, err := root.Stat(rel)
+	fi, err := root.Stat(loc.Rel)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("path does not exist: %s", shown)
 	}

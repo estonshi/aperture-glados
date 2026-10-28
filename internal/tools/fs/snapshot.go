@@ -20,7 +20,7 @@ type snapshotIndex struct {
 }
 
 type snapshotEntry struct {
-	Path    string `json:"path"`           // 相对工作目录
+	Path    string `json:"path"`           // 绝对路径，额外目录里的文件也记得清
 	Existed bool   `json:"existed"`        // false 表示改之前文件不存在，回滚时删掉
 	Blob    string `json:"blob,omitempty"` // 同目录下存原内容的文件名
 }
@@ -31,8 +31,8 @@ func (w *Workspace) groupDir(sessionID, group string) string {
 	return filepath.Join(w.sessionsDir, unsafeName.ReplaceAllString(sessionID, "_")+".files", unsafeName.ReplaceAllString(group, "_"))
 }
 
-// snapshot 在改 rel 之前调用；同一条消息里同一文件只留第一次改之前的版本，找不到消息 uuid 时不记。
-func (w *Workspace) snapshot(root *os.Root, tc *kernel.ToolContext, rel string) error {
+// snapshot 在改 loc 之前调用；同一条消息里同一文件只留第一次改之前的版本，找不到消息 uuid 时不记。
+func (w *Workspace) snapshot(root *os.Root, tc *kernel.ToolContext, loc Loc) error {
 	sessionID, group := w.snapshotTarget(tc)
 	if group == "" || w.sessionsDir == "" {
 		return nil
@@ -45,12 +45,12 @@ func (w *Workspace) snapshot(root *os.Root, tc *kernel.ToolContext, rel string) 
 		return err
 	}
 	for _, e := range idx.Files {
-		if e.Path == rel {
+		if e.Path == loc.Abs() {
 			return nil
 		}
 	}
-	e := snapshotEntry{Path: rel}
-	data, err := root.ReadFile(rel)
+	e := snapshotEntry{Path: loc.Abs()}
+	data, err := root.ReadFile(loc.Rel)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -96,12 +96,6 @@ type RevertReport struct {
 // Revert 把文件退回到 groups[0] 那条消息之前；groups 是要退掉的消息，按时间先后排。Bash 改的文件不在快照里。
 func (w *Workspace) Revert(sessionID string, groups []string, dryRun bool) (RevertReport, error) {
 	var rep RevertReport
-	root, err := w.Root()
-	if err != nil {
-		return rep, err
-	}
-	defer root.Close()
-
 	type target struct {
 		entry snapshotEntry
 		dir   string
@@ -122,44 +116,60 @@ func (w *Workspace) Revert(sessionID string, groups []string, dryRun bool) (Reve
 		}
 	}
 
-	for _, rel := range order {
-		t := targets[rel]
-		var want []byte
-		if t.entry.Existed {
-			if want, err = os.ReadFile(filepath.Join(t.dir, t.entry.Blob)); err != nil {
-				return rep, err
-			}
-		}
-		cur, err := root.ReadFile(rel)
-		exists := err == nil
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, abs := range order {
+		if err := w.revertOne(sessionID, abs, targets[abs].entry, targets[abs].dir, dryRun, &rep); err != nil {
 			return rep, err
 		}
-		if exists == t.entry.Existed && string(cur) == string(want) {
-			continue
-		}
-		ins, del := lineChanges(string(cur), string(want))
-		rep.Files = append(rep.Files, rel)
-		rep.Insertions += ins
-		rep.Deletions += del
-		if dryRun {
-			continue
-		}
-		if t.entry.Existed {
-			if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-				return rep, err
-			}
-			if err := root.WriteFile(rel, want, 0o644); err != nil {
-				return rep, err
-			}
-		} else if exists {
-			if err := root.Remove(rel); err != nil {
-				return rep, err
-			}
-		}
-		w.forget(sessionID, rel)
 	}
 	return rep, nil
+}
+
+// revertOne 把一个文件退回快照里的样子；路径重新过一遍 Resolve，工作区外的不碰。
+func (w *Workspace) revertOne(sessionID, abs string, e snapshotEntry, dir string, dryRun bool, rep *RevertReport) error {
+	loc, err := w.Resolve(abs)
+	if err != nil {
+		return err
+	}
+	root, err := loc.Root()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var want []byte
+	if e.Existed {
+		if want, err = os.ReadFile(filepath.Join(dir, e.Blob)); err != nil {
+			return err
+		}
+	}
+	cur, err := root.ReadFile(loc.Rel)
+	exists := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if exists == e.Existed && string(cur) == string(want) {
+		return nil
+	}
+	ins, del := lineChanges(string(cur), string(want))
+	rep.Files = append(rep.Files, w.Display(abs))
+	rep.Insertions += ins
+	rep.Deletions += del
+	if dryRun {
+		return nil
+	}
+	if e.Existed {
+		if err := root.MkdirAll(filepath.Dir(loc.Rel), 0o755); err != nil {
+			return err
+		}
+		if err := root.WriteFile(loc.Rel, want, 0o644); err != nil {
+			return err
+		}
+	} else if exists {
+		if err := root.Remove(loc.Rel); err != nil {
+			return err
+		}
+	}
+	w.forget(sessionID, abs)
+	return nil
 }
 
 // lineChanges 按行的多重集合计数，行被挪动时会多算，给回滚提示用够了。

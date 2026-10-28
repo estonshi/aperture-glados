@@ -19,8 +19,8 @@ import (
 	"github.com/estonshi/aperture-glados/internal/tools/web"
 )
 
-// Build 装配 agent；extra 排在最后。审批 Broker、skills / memory / MCP 分别在 M3、M6 加。
-func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
+// Build 装配 agent；extra 排在最后。skills / memory / MCP 在 M6 加。
+func Build(cfg *config.Config, extra ...kernel.Option) (*Agent, error) {
 	p, err := NewProvider(cfg.Model)
 	if err != nil {
 		return nil, err
@@ -29,13 +29,17 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 }
 
 // BuildWithProvider 让测试换上脚本化的 provider，主循环和子 agent 的档都用它，且都经过 compat 改名。
-func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.Option) (*kernel.Agent, error) {
+func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.Option) (*Agent, error) {
 	p = compat.Wrap(p)
 	caps, err := capabilityOptions()
 	if err != nil {
 		return nil, err
 	}
-	ws, err := fs.NewWorkspace(cfg.Workdir, cfg.SessionsDir())
+	perms, permOpts, err := newPermissions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := fs.NewWorkspace(cfg.Workdir, cfg.SessionsDir(), cfg.ExtraDirs...)
 	if err != nil {
 		return nil, err
 	}
@@ -63,12 +67,17 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		ws.PromptHook(),
 	}
 	if cfg.EnableBash {
-		sh := shell.NewManager(cfg.Workdir)
+		sh := shell.NewManager(cfg.Workdir, cfg.ExtraDirs...)
 		opts = append(opts, kernel.WithTool(sh.Bash()), kernel.WithTool(sh.BashOutput()), kernel.WithTool(sh.KillShell()), sh.SessionEndHook())
 	}
 	opts = append(opts, caps...)
 	opts = append(opts, promptOptions(cfg)...)
-	return kernel.New(append(opts, extra...)...)
+	opts = append(opts, permOpts...)
+	ag, err := kernel.New(append(opts, extra...)...)
+	if err != nil {
+		return nil, err
+	}
+	return &Agent{Agent: ag, cfg: cfg, permissions: perms}, nil
 }
 
 // miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。

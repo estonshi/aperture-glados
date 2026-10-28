@@ -17,6 +17,7 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 // Manager 管每个会话的长驻 shell 和每次调用的输出文件；会话结束时由 session_end 钩子关掉它的 shell。
 type Manager struct {
 	workdir string
+	extra   []string // --add-dir 的额外目录：cd 进去不算出了工作区
 	tmpDir  string
 
 	mu      sync.Mutex
@@ -32,9 +33,10 @@ type output struct {
 	exitCode int
 }
 
-func NewManager(workdir string) *Manager {
+func NewManager(workdir string, extra ...string) *Manager {
 	return &Manager{
 		workdir: workdir,
+		extra:   extra,
 		tmpDir:  filepath.Join(os.TempDir(), fmt.Sprintf("glados-%d", os.Getuid())),
 		shells:  map[string]*shell{},
 		outputs: map[string]*output{},
@@ -126,7 +128,13 @@ func (m *Manager) shellDir(sessionID string) string {
 
 // inside 两边都解开符号链接再比，macOS 的 /var 和 /private/var 是同一处。
 func (m *Manager) inside(dir string) bool {
-	return within(realPath(m.workdir), realPath(dir))
+	d := realPath(dir)
+	for _, base := range append([]string{m.workdir}, m.extra...) {
+		if within(realPath(base), d) {
+			return true
+		}
+	}
+	return false
 }
 
 func within(base, dir string) bool {

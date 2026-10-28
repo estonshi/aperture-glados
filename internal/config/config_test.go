@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
@@ -53,6 +56,17 @@ func TestLoadTiers(t *testing.T) {
 	}
 	if len(cfg.Model.Tiers) != 2 || cfg.Model.Tiers["haiku"] != "c1-claude-haiku-5-5" || cfg.Model.Tiers["opus"] != "claude-opus-5-5" {
 		t.Errorf("tiers = %v", cfg.Model.Tiers)
+	}
+}
+
+func TestSplitRules(t *testing.T) {
+	got := SplitRules(`Bash(npm test:*), Read  Edit(src/**),Bash(echo \(a b\))`)
+	want := []string{"Bash(npm test:*)", "Read", "Edit(src/**)", `Bash(echo \(a b\))`}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q", got)
+	}
+	if SplitRules("  ") != nil {
+		t.Error("empty list")
 	}
 }
 

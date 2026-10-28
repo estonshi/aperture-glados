@@ -7,6 +7,7 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.4
 	github.com/boyter/gocodewalker v1.5.1
 	github.com/estonshi/aperture-potatos v0.3.0
+	mvdan.cc/sh/v3 v3.13.1
 )
 
 require (

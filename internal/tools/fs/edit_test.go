@@ -229,3 +229,46 @@ func toolSteps(id, name, input string) []providertest.Step {
 		{Event: provider.StreamEvent{Kind: provider.SEEnd, Message: scriptMessage(provider.StopToolUse, message.Content{b}), Stop: &provider.Stop{Reason: provider.StopToolUse, Raw: "tool_use"}, Usage: &scriptUsage}},
 	}
 }
+
+// --add-dir：额外目录里的文件用绝对路径读写，快照能退回，两边都不在的路径被拒。
+func TestExtraDirs(t *testing.T) {
+	main, extra := t.TempDir(), t.TempDir()
+	ws, err := NewWorkspace(main, t.TempDir(), extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(extra, "lib", "a.txt")
+	if got, isErr := call(t, Write(ws), `{"file_path":"`+p+`","content":"one\n"}`); isErr || !strings.Contains(got, "Created") {
+		t.Fatalf("write in extra dir: %q", got)
+	}
+	if got, isErr := call(t, Read(ws), `{"file_path":"`+p+`"}`); isErr || got != "     1\tone\n" {
+		t.Fatalf("read in extra dir: %q", got)
+	}
+	if got, isErr := call(t, Edit(ws), `{"file_path":"`+p+`","old_string":"one","new_string":"two"}`); isErr {
+		t.Fatalf("edit in extra dir: %q", got)
+	}
+	if got, isErr := call(t, Read(ws), `{"file_path":"`+filepath.Join(t.TempDir(), "x")+`"}`); !isErr || !strings.Contains(got, "outside the working directory and the added directories") {
+		t.Errorf("outside both: %q", got)
+	}
+	if got, isErr := call(t, Write(ws), `{"file_path":"rel.txt","content":"x"}`); isErr || mustRead(t, filepath.Join(main, "rel.txt")) != "x" {
+		t.Errorf("relative paths still go to the working directory: %q", got)
+	}
+
+	// 快照里记绝对路径，回滚时重新解析到额外目录
+	mustWrite(t, p, "before\n")
+	loc, _ := ws.Resolve(p)
+	root, _ := loc.Root()
+	defer root.Close()
+	dir := ws.groupDir("s", "m1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	idx := snapshotIndex{Files: []snapshotEntry{{Path: p, Existed: true, Blob: "0"}}}
+	b, _ := json.Marshal(idx)
+	mustWrite(t, filepath.Join(dir, "index.json"), string(b))
+	mustWrite(t, filepath.Join(dir, "0"), "snap\n")
+	rep, err := ws.Revert("s", []string{"m1"}, false)
+	if err != nil || len(rep.Files) != 1 || rep.Files[0] != p || mustRead(t, p) != "snap\n" {
+		t.Errorf("revert in extra dir: %+v %v %q", rep, err, mustRead(t, p))
+	}
+}

@@ -10,25 +10,28 @@ import (
 	"github.com/estonshi/aperture-glados/internal/core"
 )
 
-// Agent 包着 *kernel.Agent，宿主层通过它建会话，看不到 potatOS 类型。
+// Agent 包着 core.Agent，宿主层通过它建会话，看不到 potatOS 类型。
 type Agent struct {
-	ag  *kernel.Agent
-	cfg *config.Config
+	ag *core.Agent
 }
 
-func New(cfg *config.Config) (*Agent, error) { return newAgent(cfg) }
+// New 的 asker 为 nil 时没人能批，要审批的调用一律拒绝，和 Claude Code 的 -p 一样。
+func New(cfg *config.Config, asker Asker) (*Agent, error) { return newAgent(cfg, asker) }
 
 // newAgent 的 extra 只给测试换模型用。
-func newAgent(cfg *config.Config, extra ...kernel.Option) (*Agent, error) {
+func newAgent(cfg *config.Config, asker Asker, extra ...kernel.Option) (*Agent, error) {
 	ag, err := core.Build(cfg, extra...)
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{ag: ag, cfg: cfg}, nil
+	if asker != nil {
+		ag.SetAsk(askFunc(asker))
+	}
+	return &Agent{ag: ag}, nil
 }
 
 func (a *Agent) NewSession(ctx context.Context) (*Session, error) {
-	s, err := a.ag.NewSession(ctx, core.SessionOptions(a.cfg)...)
+	s, err := a.ag.NewSession(ctx)
 	if err != nil {
 		return nil, err
 	}

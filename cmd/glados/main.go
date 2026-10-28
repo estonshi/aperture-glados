@@ -35,7 +35,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fl.StringVar(&f.BaseURL, "base-url", "", "API base URL, e.g. a gateway")
 	fl.StringVar(&f.Workdir, "cwd", "", "working directory (default: the current directory)")
 	fl.StringVar(&f.ConfigDir, "config-dir", "", "config directory (default: ~/.config/glados)")
-	fl.BoolVar(&f.EnableBash, "enable-bash", false, "let the model run shell commands (no sandbox or approval yet)")
+	fl.Func("add-dir", "another directory the file tools may use (repeatable)", func(s string) error {
+		f.AddDirs = append(f.AddDirs, s)
+		return nil
+	})
+	fl.BoolVar(&f.EnableBash, "enable-bash", false, "let the model run shell commands (no sandbox yet)")
+	fl.StringVar(&f.PermissionMode, "permission-mode", "", "default (default), acceptEdits, plan, bypassPermissions or rules")
+	fl.StringVar(&f.AllowedTools, "allowedTools", "", `rules that run without asking, e.g. "Bash(git status), Edit(src/**)"`)
+	fl.StringVar(&f.DisallowedTools, "disallowedTools", "", `rules that are always refused, e.g. "Bash(git push:*)"`)
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -51,7 +58,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ag, err := potat.New(cfg)
+	ag, err := potat.New(cfg, nil) // -p 没人能批：要审批的调用照 Claude Code 一律拒绝
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
 		return 1

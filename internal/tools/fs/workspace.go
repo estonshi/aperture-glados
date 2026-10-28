@@ -16,13 +16,13 @@ import (
 // MessageUUIDKey 是输入 Metadata 里 App 消息 uuid 的键，快照按它分组（dev-docs/05-tools.md §5.7）。
 const MessageUUIDKey = "uuid"
 
-// Workspace 是工具能碰的目录；--add-dir 的额外目录在 M3 加。
+// Workspace 是工具能碰的目录：工作目录加 --add-dir 的额外目录，第一个是工作目录。
 type Workspace struct {
-	dir         string
+	dirs        []string
 	sessionsDir string
 
 	mu      sync.Mutex
-	reads   map[string]map[string]stamp // 会话 id → 相对路径 → 上次读或写之后的状态
+	reads   map[string]map[string]stamp // 会话 id → 绝对路径 → 上次读或写之后的状态
 	current map[string]string           // 根会话 id → 最近一条带 uuid 的输入，子 agent 和后台任务改的文件记到它名下
 }
 
@@ -32,41 +32,71 @@ type stamp struct {
 	size int64
 }
 
-func NewWorkspace(dir, sessionsDir string) (*Workspace, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
+func NewWorkspace(dir, sessionsDir string, extra ...string) (*Workspace, error) {
+	w := &Workspace{sessionsDir: sessionsDir, reads: map[string]map[string]stamp{}, current: map[string]string{}}
+	for _, d := range append([]string{dir}, extra...) {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, err
+		}
+		if fi, err := os.Stat(abs); err != nil {
+			return nil, err
+		} else if !fi.IsDir() {
+			return nil, fmt.Errorf("%s is not a directory", abs)
+		}
+		w.dirs = append(w.dirs, abs)
 	}
-	if fi, err := os.Stat(abs); err != nil {
-		return nil, err
-	} else if !fi.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", abs)
-	}
-	return &Workspace{dir: abs, sessionsDir: sessionsDir, reads: map[string]map[string]stamp{}, current: map[string]string{}}, nil
+	return w, nil
 }
 
-// Resolve 把模型给的路径变成相对工作目录的路径；相对路径按工作目录解析。
-func (w *Workspace) Resolve(p string) (string, error) {
+// Loc 是工作区里的一个位置：落在哪个允许的目录里，以及在里面的相对路径。
+type Loc struct{ Dir, Rel string }
+
+func (l Loc) Abs() string { return filepath.Join(l.Dir, l.Rel) }
+
+// Root 每次现开，不用管 os.Root 的生命周期；符号链接指到这个目录外会在用它时报错。
+func (l Loc) Root() (*os.Root, error) { return os.OpenRoot(l.Dir) }
+
+// Resolve 找出路径落在哪个允许的目录里；相对路径按工作目录解析。
+func (w *Workspace) Resolve(p string) (Loc, error) {
 	if p == "" {
-		return "", fmt.Errorf("file_path is empty")
+		return Loc{}, fmt.Errorf("file_path is empty")
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(w.dir, p)
+		p = filepath.Join(w.dirs[0], p)
 	}
-	rel, err := filepath.Rel(w.dir, filepath.Clean(p))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s is outside the working directory %s", p, w.dir)
+	p = filepath.Clean(p)
+	for _, d := range w.dirs {
+		if rel, ok := within(d, p); ok {
+			return Loc{Dir: d, Rel: rel}, nil
+		}
 	}
-	return rel, nil
+	if len(w.dirs) > 1 {
+		return Loc{}, fmt.Errorf("%s is outside the working directory and the added directories", p)
+	}
+	return Loc{}, fmt.Errorf("%s is outside the working directory %s", p, w.dirs[0])
 }
 
-// Root 每次现开，不用管 os.Root 的生命周期；符号链接指到工作目录外会在用它时报错。
-func (w *Workspace) Root() (*os.Root, error) { return os.OpenRoot(w.dir) }
+func within(dir, p string) (string, bool) {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
 
 // Dir 是工作目录的绝对路径。
-func (w *Workspace) Dir() string { return w.dir }
+func (w *Workspace) Dir() string { return w.dirs[0] }
 
-func (w *Workspace) markRead(sessionID, rel string, fi os.FileInfo) {
+// Display 是给模型看的路径：工作目录里的用相对路径，额外目录里的用绝对路径。
+func (w *Workspace) Display(abs string) string {
+	if rel, ok := within(w.dirs[0], abs); ok {
+		return rel
+	}
+	return abs
+}
+
+func (w *Workspace) markRead(sessionID, abs string, fi os.FileInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	m := w.reads[sessionID]
@@ -74,19 +104,19 @@ func (w *Workspace) markRead(sessionID, rel string, fi os.FileInfo) {
 		m = map[string]stamp{}
 		w.reads[sessionID] = m
 	}
-	m[rel] = stamp{mod: fi.ModTime(), size: fi.Size()}
+	m[abs] = stamp{mod: fi.ModTime(), size: fi.Size()}
 }
 
-func (w *Workspace) forget(sessionID, rel string) {
+func (w *Workspace) forget(sessionID, abs string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.reads[sessionID], rel)
+	delete(w.reads[sessionID], abs)
 }
 
 // checkFresh 照 Claude Code：改已有文件前必须在本会话读过，且读过之后没被改过。
-func (w *Workspace) checkFresh(sessionID, rel, shown string, fi os.FileInfo) error {
+func (w *Workspace) checkFresh(sessionID, abs, shown string, fi os.FileInfo) error {
 	w.mu.Lock()
-	st, ok := w.reads[sessionID][rel]
+	st, ok := w.reads[sessionID][abs]
 	w.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("%s has not been read yet. Read it first, then change it", shown)

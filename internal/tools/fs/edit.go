@@ -39,7 +39,7 @@ func Edit(ws *Workspace) kernel.Tool {
 		Concurrency: kernel.Serial,
 		Timeout:     30 * time.Second,
 	}, func(ctx context.Context, tc *kernel.ToolContext, in editIn) (kernel.ToolResult, error) {
-		rel, err := ws.Resolve(in.FilePath)
+		loc, err := ws.Resolve(in.FilePath)
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
@@ -49,13 +49,13 @@ func Edit(ws *Workspace) kernel.Tool {
 		if in.OldString == in.NewString {
 			return kernel.ErrorResult("old_string and new_string are the same, so there is nothing to change."), nil
 		}
-		root, err := ws.Root()
+		root, err := loc.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}
 		defer root.Close()
 		sid := sessionID(tc)
-		fi, err := root.Stat(rel)
+		fi, err := root.Stat(loc.Rel)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return kernel.ErrorResult("File does not exist: %s. Use Write to create it.", in.FilePath), nil
@@ -64,10 +64,10 @@ func Edit(ws *Workspace) kernel.Tool {
 		case fi.IsDir():
 			return kernel.ErrorResult("%s is a directory, not a file", in.FilePath), nil
 		}
-		if err := ws.checkFresh(sid, rel, in.FilePath, fi); err != nil {
+		if err := ws.checkFresh(sid, loc.Abs(), in.FilePath, fi); err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		data, err := root.ReadFile(rel)
+		data, err := root.ReadFile(loc.Rel)
 		if err != nil {
 			return kernel.ErrorResult("Cannot read %s: %v", in.FilePath, err), nil
 		}
@@ -93,14 +93,14 @@ func Edit(ws *Workspace) kernel.Tool {
 			updated = content[:at] + newS + content[at+len(oldS):]
 		}
 
-		if err := ws.snapshot(root, tc, rel); err != nil {
+		if err := ws.snapshot(root, tc, loc); err != nil {
 			return kernel.ToolResult{}, err
 		}
-		if err := root.WriteFile(rel, []byte(updated), fi.Mode().Perm()); err != nil {
+		if err := root.WriteFile(loc.Rel, []byte(updated), fi.Mode().Perm()); err != nil {
 			return kernel.ErrorResult("Cannot write %s: %v", in.FilePath, err), nil
 		}
-		if fi, err := root.Stat(rel); err == nil {
-			ws.markRead(sid, rel, fi)
+		if fi, err := root.Stat(loc.Rel); err == nil {
+			ws.markRead(sid, loc.Abs(), fi)
 		}
 		first := strings.Count(updated[:at], "\n") + 1
 		last := first + strings.Count(newS, "\n")

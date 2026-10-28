@@ -40,7 +40,7 @@ func promptOptions(cfg *config.Config) []kernel.Option {
 			Name: "environment",
 			Slot: kernel.SlotEnvironment,
 			Render: func(ctx context.Context, rc kernel.RenderContext) (string, error) {
-				return environment(cfg.Workdir, time.Now()), nil
+				return environment(cfg.Workdir, cfg.ExtraDirs, time.Now()), nil
 			},
 		}),
 	}
@@ -51,7 +51,7 @@ func promptOptions(cfg *config.Config) []kernel.Option {
 }
 
 // environment 每个 epoch 开头渲染一次，日期在 epoch 内不变，提示词缓存才不会每轮失效。
-func environment(workdir string, now time.Time) string {
+func environment(workdir string, extra []string, now time.Time) string {
 	platform := runtime.GOOS
 	if sh := filepath.Base(os.Getenv("SHELL")); sh != "." && sh != "/" {
 		platform += " (" + sh + ")"
@@ -60,14 +60,12 @@ func environment(workdir string, now time.Time) string {
 	if inGitRepo(workdir) {
 		git = "yes"
 	}
-	return strings.Join([]string{
-		"<environment>",
-		"Working directory: " + workdir,
-		"Platform: " + platform,
-		"Git repository: " + git,
-		fmt.Sprintf("Today's date: %s", now.Format("2006-01-02")),
-		"</environment>",
-	}, "\n")
+	lines := []string{"<environment>", "Working directory: " + workdir}
+	if len(extra) > 0 {
+		lines = append(lines, "Additional directories: "+strings.Join(extra, ", "))
+	}
+	lines = append(lines, "Platform: "+platform, "Git repository: "+git, fmt.Sprintf("Today's date: %s", now.Format("2006-01-02")), "</environment>")
+	return strings.Join(lines, "\n")
 }
 
 func inGitRepo(dir string) bool {

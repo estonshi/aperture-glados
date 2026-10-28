@@ -144,3 +144,24 @@ func TestGrep(t *testing.T) {
 		t.Errorf("symlink to outside was read: %q", got)
 	}
 }
+
+func TestExtraDirSearch(t *testing.T) {
+	main, extra := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(extra, "lib.go"), []byte("package lib // needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := fs.NewWorkspace(main, "", extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(extra, "lib.go")
+	if got, _ := call(t, Glob(ws), `{"pattern":"*.go","path":"`+extra+`"}`); got != want+"\n" {
+		t.Errorf("glob in extra dir: %q", got)
+	}
+	if got, _ := call(t, Grep(ws), `{"pattern":"needle","path":"`+extra+`","output_mode":"content","glob":"*.go"}`); got != want+":1:package lib // needle\n" {
+		t.Errorf("grep in extra dir: %q", got)
+	}
+	if got, isErr := call(t, Glob(ws), `{"pattern":"*","path":"`+t.TempDir()+`"}`); !isErr || !strings.Contains(got, "outside") {
+		t.Errorf("outside both: %q", got)
+	}
+}

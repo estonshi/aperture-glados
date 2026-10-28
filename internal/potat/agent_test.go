@@ -20,7 +20,7 @@ func TestSessionRunCancelable(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages, textSteps("hello"))
-	ag, err := newAgent(cfg, kernel.WithModel(provider.ModelRef{Provider: sp, Model: "m"}))
+	ag, err := newAgent(cfg, nil, kernel.WithModel(provider.ModelRef{Provider: sp, Model: "m"}))
 	if err != nil {
 		t.Fatal(err)
 	}

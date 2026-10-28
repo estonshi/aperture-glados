@@ -46,12 +46,12 @@ func Glob(ws *fs.Workspace) kernel.Tool {
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		if fi, err := statDir(ws, dir, in.Path); err != nil {
+		if fi, err := statDir(dir, in.Path); err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		} else if !fi.IsDir() {
 			return kernel.ErrorResult("%s is not a directory", in.Path), nil
 		}
-		root, err := ws.Root()
+		root, err := dir.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}
@@ -62,10 +62,10 @@ func Glob(ws *fs.Workspace) kernel.Tool {
 			mod time.Time
 		}
 		var hits []hit
-		err = walk(ctx, ws, dir, func(rel string) bool {
-			if ok, _ := doublestar.Match(in.Pattern, filepath.ToSlash(relTo(dir, rel))); ok {
-				h := hit{rel: rel}
-				if fi, err := root.Lstat(rel); err == nil {
+		err = walk(ctx, dir, func(abs string) bool {
+			if ok, _ := doublestar.Match(in.Pattern, filepath.ToSlash(relTo(dir.Abs(), abs))); ok {
+				h := hit{rel: ws.Display(abs)}
+				if fi, err := root.Lstat(relTo(dir.Dir, abs)); err == nil {
 					h.mod = fi.ModTime()
 				}
 				hits = append(hits, h)

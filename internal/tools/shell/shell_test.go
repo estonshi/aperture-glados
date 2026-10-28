@@ -234,3 +234,12 @@ func toolSteps(id, name, input string) []providertest.Step {
 		{Event: provider.StreamEvent{Kind: provider.SEEnd, Message: scriptMessage(provider.StopToolUse, message.Content{b}), Stop: &provider.Stop{Reason: provider.StopToolUse, Raw: "tool_use"}, Usage: &scriptUsage}},
 	}
 }
+
+func TestCdIntoExtraDir(t *testing.T) {
+	dir, extra := t.TempDir(), t.TempDir()
+	m := NewManager(dir, extra)
+	got, _ := runTurns(t, m, nil, [][]providertest.Step{bash("c1", `{"command":"cd `+extra+` && pwd"}`), textSteps("done")})
+	if r := got["c1"]; r.isErr || strings.Contains(r.text, "reset") || !strings.Contains(r.text, extra) {
+		t.Errorf("cd into an added directory should stick: %+v", r)
+	}
+}

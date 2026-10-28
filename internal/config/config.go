@@ -24,7 +24,12 @@ type Config struct {
 	ConfigDir    string
 	Model        ModelConfig
 	SystemPrompt string // 宿主给的替换提示词；空表示用 glados 自己的（dev-docs/04-core.md §4.3）
-	EnableBash   bool   // 独立 CLI 默认关，没有沙箱和审批前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
+	EnableBash   bool   // 独立 CLI 默认关，没有沙箱前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
+
+	ExtraDirs      []string // --add-dir：文件工具也能碰的额外目录，绝对路径
+	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
+	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
+	DenyRules      []string // CLI 的 --disallowedTools
 }
 
 type ModelConfig struct {
@@ -51,6 +56,11 @@ type Flags struct {
 	BaseURL   string
 
 	EnableBash bool
+
+	AddDirs         []string
+	PermissionMode  string
+	AllowedTools    string // 逗号或空白分隔的规则串，括号里的空格不算分隔
+	DisallowedTools string
 }
 
 // Load 按 flag > 环境变量 > 默认值合并配置。
@@ -60,6 +70,10 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		ConfigDir:  first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
 		Model:      ModelConfig{API: first(f.API, APIAnthropic)},
 		EnableBash: f.EnableBash,
+
+		PermissionMode: first(f.PermissionMode, "default"),
+		AllowRules:     SplitRules(f.AllowedTools),
+		DenyRules:      SplitRules(f.DisallowedTools),
 	}
 	if cfg.Workdir == "" {
 		wd, err := os.Getwd()
@@ -73,6 +87,13 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Workdir = abs
+	for _, d := range f.AddDirs {
+		a, err := filepath.Abs(d)
+		if err != nil {
+			return nil, err
+		}
+		cfg.ExtraDirs = append(cfg.ExtraDirs, a)
+	}
 	if cfg.ConfigDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -108,6 +129,39 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// SplitRules 拆 --allowedTools 这类列表：逗号和空白是分隔，括号里的不算，Bash(npm test:*) 才不会被拆开。
+func SplitRules(s string) []string {
+	var out []string
+	var cur strings.Builder
+	depth := 0
+	flush := func() {
+		if t := strings.TrimSpace(cur.String()); t != "" {
+			out = append(out, t)
+		}
+		cur.Reset()
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s):
+			cur.WriteByte(c)
+			i++
+			cur.WriteByte(s[i])
+			continue
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+		case depth == 0 && (c == ',' || c == ' ' || c == '\t' || c == '\n'):
+			flush()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	flush()
+	return out
 }
 
 func first(vals ...string) string {

@@ -42,7 +42,7 @@ func runScript(t *testing.T, cfg *config.Config, scripts ...[]providertest.Step)
 			t.Error(err)
 		}
 	}()
-	sess, err := ag.NewSession(ctx, SessionOptions(cfg)...)
+	sess, err := ag.NewSession(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestOneMillionWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ag.Close(ctx) }()
-	sess, err := ag.NewSession(ctx, SessionOptions(cfg)...)
+	sess, err := ag.NewSession(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

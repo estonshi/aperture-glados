@@ -47,16 +47,16 @@ func Read(ws *Workspace) kernel.Tool {
 		Concurrency: kernel.Parallel,
 		Timeout:     30 * time.Second,
 	}, func(ctx context.Context, tc *kernel.ToolContext, in readIn) (kernel.ToolResult, error) {
-		rel, err := ws.Resolve(in.FilePath)
+		loc, err := ws.Resolve(in.FilePath)
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		root, err := ws.Root()
+		root, err := loc.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}
 		defer root.Close()
-		f, err := root.Open(rel)
+		f, err := root.Open(loc.Rel)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return kernel.ErrorResult("File does not exist: %s", in.FilePath), nil
@@ -71,14 +71,14 @@ func Read(ws *Workspace) kernel.Tool {
 		if fi.IsDir() {
 			return kernel.ErrorResult("%s is a directory, not a file", in.FilePath), nil
 		}
-		if mt, ok := imageTypes[strings.ToLower(filepath.Ext(rel))]; ok {
+		if mt, ok := imageTypes[strings.ToLower(filepath.Ext(loc.Rel))]; ok {
 			return readImage(f, fi, mt, in.FilePath), nil
 		}
 		text, err := numberedLines(f, in.Offset, in.Limit)
 		if err != nil {
 			return kernel.ErrorResult("Cannot read %s: %v", in.FilePath, err), nil
 		}
-		ws.markRead(sessionID(tc), rel, fi)
+		ws.markRead(sessionID(tc), loc.Abs(), fi)
 		return kernel.TextResult(text), nil
 	})
 }

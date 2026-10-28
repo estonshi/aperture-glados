@@ -115,6 +115,7 @@ func TestSubagentSnapshotUnderRootMessage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cfg := testConfig(t)
+	cfg.PermissionMode = "acceptEdits" // default 下写文件要审批，测试里没人批
 	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
 		toolCallSteps("p1", "Agent", `{"subagent_type":"general-purpose","description":"write","prompt":"Create made.txt"}`),
 		toolCallSteps("k1", "Write", `{"file_path":"made.txt","content":"x\n"}`),
@@ -147,7 +148,7 @@ func TestSubagentSnapshotUnderRootMessage(t *testing.T) {
 			Existed bool   `json:"existed"`
 		} `json:"files"`
 	}
-	if err := json.Unmarshal(idx, &parsed); err != nil || len(parsed.Files) != 1 || parsed.Files[0].Path != "made.txt" || parsed.Files[0].Existed {
+	if err := json.Unmarshal(idx, &parsed); err != nil || len(parsed.Files) != 1 || parsed.Files[0].Path != filepath.Join(cfg.Workdir, "made.txt") || parsed.Files[0].Existed {
 		t.Errorf("snapshot index: %s", idx)
 	}
 }

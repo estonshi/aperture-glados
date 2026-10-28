@@ -103,17 +103,18 @@ func Grep(ws *fs.Workspace) kernel.Tool {
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		fi, err := statDir(ws, start, in.Path)
+		fi, err := statDir(start, in.Path)
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		root, err := ws.Root()
+		root, err := start.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}
 		defer root.Close()
 
-		keep := func(rel string) bool {
+		keep := func(abs string) bool {
+			rel := relTo(start.Dir, abs) // glob 按文件所在目录（工作目录或额外目录）的相对路径比
 			if in.Glob != "" && !globMatch(in.Glob, rel) {
 				return false
 			}
@@ -124,9 +125,9 @@ func Grep(ws *fs.Workspace) kernel.Tool {
 		}
 		var files []string
 		if fi.IsDir() {
-			err = walk(ctx, ws, start, func(rel string) bool {
-				if keep(rel) {
-					files = append(files, rel)
+			err = walk(ctx, start, func(abs string) bool {
+				if keep(abs) {
+					files = append(files, abs)
 				}
 				return true
 			})
@@ -134,7 +135,7 @@ func Grep(ws *fs.Workspace) kernel.Tool {
 				return kernel.ErrorResult("Search failed: %v", err), nil
 			}
 		} else {
-			files = []string{start} // 直接点名的文件不按 glob / type 过滤
+			files = []string{start.Abs()} // 直接点名的文件不按 glob / type 过滤
 		}
 
 		before, after := in.Before, in.After
@@ -143,15 +144,15 @@ func Grep(ws *fs.Workspace) kernel.Tool {
 		}
 		g := grepper{re: re, multiline: in.Multiline, lineNums: in.LineNums == nil || *in.LineNums, before: before, after: after}
 		var matched []fileResult
-		for _, rel := range files {
+		for _, abs := range files {
 			if ctx.Err() != nil {
 				return kernel.ToolResult{}, ctx.Err()
 			}
-			data, mod, ok := readText(root, rel)
+			data, mod, ok := readText(root, relTo(start.Dir, abs))
 			if !ok {
 				continue
 			}
-			if r := g.file(rel, data); r.count > 0 {
+			if r := g.file(ws.Display(abs), data); r.count > 0 {
 				r.mod = mod
 				matched = append(matched, r)
 			}
