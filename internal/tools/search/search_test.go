@@ -108,7 +108,7 @@ func TestGrep(t *testing.T) {
 		name, in, want string
 		isErr          bool
 	}{
-		{"files mode default, ignores and binary skipped", `{"pattern":"hello"}`, "pkg/util.go\n.github/ci.yml\nweb/app.ts\n", false},
+		{"files mode default, newest first", `{"pattern":"hello"}`, "pkg/util.go\n", false},
 		{"case-insensitive", `{"pattern":"hello","-i":true,"glob":"*.go"}`, "pkg/util.go\nmain.go\n", false},
 		{"content with line numbers", `{"pattern":"Hello","output_mode":"content","type":"go"}`, "main.go:4:\tprintln(\"Hello\")\npkg/util.go:3:// Hello is a greeting.\npkg/util.go:4:func Hello() string {\n", false},
 		{"no line numbers", `{"pattern":"^func Hello","output_mode":"content","-n":false}`, "pkg/util.go:func Hello() string {\n", false},
@@ -127,6 +127,17 @@ func TestGrep(t *testing.T) {
 		got, isErr := call(t, Grep(ws), c.in)
 		if isErr != c.isErr || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant prefix %q (error=%v)", c.name, got, c.want, c.isErr)
+		}
+	}
+	got, _ := call(t, Grep(ws), `{"pattern":"hello"}`)
+	for _, want := range []string{".github/ci.yml", "web/app.ts"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("files mode lacks %s: %q", want, got)
+		}
+	}
+	for _, skipped := range []string{"build/", "debug.log", ".git/", "bin/tool"} {
+		if strings.Contains(got, skipped) {
+			t.Errorf("files mode should skip %s: %q", skipped, got)
 		}
 	}
 	if got, _ := call(t, Grep(ws), `{"pattern":"secret"}`); strings.Contains(got, "link.go") {
