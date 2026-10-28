@@ -11,6 +11,7 @@ import (
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/tools/fs"
+	"github.com/estonshi/aperture-glados/internal/tools/search"
 )
 
 // Build 装配 agent；extra 排在最后，测试靠它换掉模型。审批 Broker、skills / memory / MCP 分别在 M3、M6 加。
@@ -41,6 +42,8 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 		kernel.WithTool(fs.Read(ws)),
 		kernel.WithTool(fs.Write(ws)),
 		kernel.WithTool(fs.Edit(ws)),
+		kernel.WithTool(search.Glob(ws)),
+		kernel.WithTool(search.Grep(ws)),
 	}
 	opts = append(opts, caps...)
 	opts = append(opts, promptOptions(cfg)...)

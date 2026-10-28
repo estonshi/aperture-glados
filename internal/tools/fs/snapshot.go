@@ -93,7 +93,7 @@ type RevertReport struct {
 // Revert 把文件退回到 groups[0] 那条消息之前；groups 是要退掉的消息，按时间先后排。Bash 改的文件不在快照里。
 func (w *Workspace) Revert(sessionID string, groups []string, dryRun bool) (RevertReport, error) {
 	var rep RevertReport
-	root, err := w.root()
+	root, err := w.Root()
 	if err != nil {
 		return rep, err
 	}

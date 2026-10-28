@@ -40,7 +40,7 @@ func Write(ws *Workspace) kernel.Tool {
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}
-		root, err := ws.root()
+		root, err := ws.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}

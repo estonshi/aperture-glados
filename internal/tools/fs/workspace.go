@@ -58,8 +58,11 @@ func (w *Workspace) Resolve(p string) (string, error) {
 	return rel, nil
 }
 
-// root 每次现开，不用管 os.Root 的生命周期；符号链接指到工作目录外会在用它时报错。
-func (w *Workspace) root() (*os.Root, error) { return os.OpenRoot(w.dir) }
+// Root 每次现开，不用管 os.Root 的生命周期；符号链接指到工作目录外会在用它时报错。
+func (w *Workspace) Root() (*os.Root, error) { return os.OpenRoot(w.dir) }
+
+// Dir 是工作目录的绝对路径。
+func (w *Workspace) Dir() string { return w.dir }
 
 func (w *Workspace) markRead(sessionID, rel string, fi os.FileInfo) {
 	w.mu.Lock()

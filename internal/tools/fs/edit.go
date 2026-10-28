@@ -52,7 +52,7 @@ func Edit(ws *Workspace) kernel.Tool {
 		if in.OldString == in.NewString {
 			return kernel.ErrorResult("old_string and new_string are the same, so there is nothing to change."), nil
 		}
-		root, err := ws.root()
+		root, err := ws.Root()
 		if err != nil {
 			return kernel.ToolResult{}, err
 		}
