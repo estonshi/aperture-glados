@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -27,6 +28,7 @@ type Config struct {
 	EnableBash   bool   // 独立 CLI 默认关，没有沙箱前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
 
 	ExtraDirs      []string // --add-dir：文件工具也能碰的额外目录，绝对路径
+	PolicyPaths    []string // 公司托管设置的位置；只由 Load 按平台填，没有 flag 和环境变量能改（§6.7），测试置空
 	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
 	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
 	DenyRules      []string // CLI 的 --disallowedTools
@@ -71,7 +73,7 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		Model:      ModelConfig{API: first(f.API, APIAnthropic)},
 		EnableBash: f.EnableBash,
 
-		PermissionMode: first(f.PermissionMode, "default"),
+		PermissionMode: f.PermissionMode, // 空串表示没指定，用托管设置的 defaultMode，再没有才是 default
 		AllowRules:     SplitRules(f.AllowedTools),
 		DenyRules:      SplitRules(f.DisallowedTools),
 	}
@@ -94,13 +96,14 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		}
 		cfg.ExtraDirs = append(cfg.ExtraDirs, a)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
 	if cfg.ConfigDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
 		cfg.ConfigDir = filepath.Join(home, ".config", "glados")
 	}
+	cfg.PolicyPaths = PolicyPaths(runtime.GOOS, home)
 
 	switch cfg.Model.API {
 	case APIAnthropic:
@@ -130,6 +133,30 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 	}
 	return cfg, nil
 }
+
+// PolicyPaths 是各平台托管设置的位置，glados 自己的和 Claude Code 的都读，格式相同（dev-docs/06-permissions.md §6.7）。
+// 规则和开关取并集、取严；defaultMode、env 这类只取一个值的，前面的优先，所以 glados 自己的排在前面。
+// 远程托管设置只能读 Claude Code 留下的缓存。
+func PolicyPaths(goos, home string) []string {
+	var paths []string
+	switch goos {
+	case "darwin":
+		paths = []string{
+			"/Library/Managed Preferences/" + PolicyDomain + ".plist",
+			"/Library/Application Support/GLaDOS/managed-settings.json",
+			"/Library/Managed Preferences/com.anthropic.claudecode.plist",
+			"/Library/Application Support/ClaudeCode/managed-settings.json",
+		}
+	case "linux":
+		paths = []string{"/etc/glados/managed-settings.json", "/etc/claude-code/managed-settings.json"}
+	case "windows":
+		paths = []string{`C:\Program Files\GLaDOS\managed-settings.json`, `C:\Program Files\ClaudeCode\managed-settings.json`}
+	}
+	return append(paths, filepath.Join(home, ".claude", "remote-settings.json"))
+}
+
+// PolicyDomain 是 glados 自己的 MDM 配置描述文件域名，macOS 上托管设置在 /Library/Managed Preferences/<域名>.plist。
+const PolicyDomain = "com.aperture.glados"
 
 // SplitRules 拆 --allowedTools 这类列表：逗号和空白是分隔，括号里的不算，Bash(npm test:*) 才不会被拆开。
 func SplitRules(s string) []string {

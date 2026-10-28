@@ -71,6 +71,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "glados: close:", err)
 		}
 	}()
+	for _, a := range ag.Announcements() {
+		fmt.Fprintln(stderr, a)
+	}
 	sess, err := ag.NewSession(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)

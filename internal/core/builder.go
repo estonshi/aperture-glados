@@ -11,6 +11,7 @@ import (
 	"github.com/estonshi/aperture-potatos/store/jsonl"
 
 	"github.com/estonshi/aperture-glados/internal/config"
+	"github.com/estonshi/aperture-glados/internal/perm"
 	"github.com/estonshi/aperture-glados/internal/tools/compat"
 	"github.com/estonshi/aperture-glados/internal/tools/fs"
 	"github.com/estonshi/aperture-glados/internal/tools/plan"
@@ -43,6 +44,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err != nil {
 		return nil, err
 	}
+	ws.SetHidden(perm.ReadBlocked(perms.rules)) // 规则只看得到 Grep / Glob 的 path 参数，遍历到的文件要在工具里再挡一次
 	if err := os.MkdirAll(cfg.SessionsDir(), 0o700); err != nil {
 		return nil, err
 	}

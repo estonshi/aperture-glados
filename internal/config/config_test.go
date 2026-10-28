@@ -59,6 +59,23 @@ func TestLoadTiers(t *testing.T) {
 	}
 }
 
+func TestPolicyPaths(t *testing.T) {
+	got := PolicyPaths("darwin", "/Users/u")
+	want := []string{
+		"/Library/Managed Preferences/com.aperture.glados.plist",
+		"/Library/Application Support/GLaDOS/managed-settings.json",
+		"/Library/Managed Preferences/com.anthropic.claudecode.plist",
+		"/Library/Application Support/ClaudeCode/managed-settings.json",
+		"/Users/u/.claude/remote-settings.json",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("darwin: %q", got)
+	}
+	if got := PolicyPaths("linux", "/home/u"); got[0] != "/etc/glados/managed-settings.json" || got[1] != "/etc/claude-code/managed-settings.json" {
+		t.Errorf("linux: %q", got)
+	}
+}
+
 func TestSplitRules(t *testing.T) {
 	got := SplitRules(`Bash(npm test:*), Read  Edit(src/**),Bash(echo \(a b\))`)
 	want := []string{"Bash(npm test:*)", "Read", "Edit(src/**)", `Bash(echo \(a b\))`}

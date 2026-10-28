@@ -21,6 +21,8 @@ type Workspace struct {
 	dirs        []string
 	sessionsDir string
 
+	hidden func(abs string) bool // Read 的 deny 规则挡住的文件，Grep / Glob 遍历时跳过
+
 	mu      sync.Mutex
 	reads   map[string]map[string]stamp // 会话 id → 绝对路径 → 上次读或写之后的状态
 	current map[string]string           // 根会话 id → 最近一条带 uuid 的输入，子 agent 和后台任务改的文件记到它名下
@@ -84,6 +86,12 @@ func within(dir, p string) (string, bool) {
 	}
 	return rel, true
 }
+
+// SetHidden 在会话开始前设一次；nil 表示没有要藏的文件。
+func (w *Workspace) SetHidden(fn func(abs string) bool) { w.hidden = fn }
+
+// Hidden 报告一个文件是不是被 Read 的 deny 规则挡住。
+func (w *Workspace) Hidden(abs string) bool { return w.hidden != nil && w.hidden(abs) }
 
 // Dir 是工作目录的绝对路径。
 func (w *Workspace) Dir() string { return w.dirs[0] }

@@ -40,6 +40,9 @@ func (a *Agent) NewSession(ctx context.Context) (*Session, error) {
 
 func (a *Agent) Close(ctx context.Context) error { return a.ag.Close(ctx) }
 
+// Announcements 是公司托管设置里的公告，前端在会话开始时展示。
+func (a *Agent) Announcements() []string { return a.ag.Announcements() }
+
 type Session struct {
 	s *kernel.Session
 }

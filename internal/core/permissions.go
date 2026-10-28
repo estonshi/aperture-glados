@@ -22,21 +22,47 @@ type permissions struct {
 	broker *perm.Broker
 	modes  *perm.Modes
 	mode   perm.Mode
+	policy *perm.Policy
+	rules  []kernel.ApprovalRule // agent 级规则：托管的、用户的
 }
 
 // newPermissions 把配置里的模式和规则串变成 Broker、模式管理和 agent 级规则（dev-docs/06-permissions.md §6.1、§6.3）。
 func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
-	mode, err := perm.ParseMode(cfg.PermissionMode)
+	// 托管设置读不懂就不启动，不能当没有策略继续跑；它压过 App 和用户的配置（§6.7）。
+	policy, err := perm.LoadPolicy(cfg.PolicyPaths)
 	if err != nil {
 		return nil, nil, err
+	}
+	for k, v := range policy.Env {
+		if err := os.Setenv(k, v); err != nil { // 代理被清空也要照做，Go 的 http 首次用代理时才读环境
+			return nil, nil, err
+		}
+	}
+	modeName := cfg.PermissionMode
+	if modeName == "" {
+		modeName = policy.DefaultMode
+	}
+	if modeName == "" {
+		modeName = string(perm.Default)
+	}
+	mode, err := perm.ParseMode(modeName)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mode == perm.Bypass && policy.DisableBypass {
+		return nil, nil, fmt.Errorf("bypassPermissions is disabled by your organization's policy")
 	}
 	home, _ := os.UserHomeDir()
 	base := perm.Base{Cwd: cfg.Workdir, Home: home, SettingsDir: cfg.ConfigDir}
 	modes := perm.NewModes()
 	modes.Roots = append([]string{cfg.Workdir}, cfg.ExtraDirs...)
-	broker := &perm.Broker{Modes: modes, Base: base, SessionsDir: cfg.SessionsDir()}
+	modes.DisableBypass = policy.DisableBypass
+	broker := &perm.Broker{Modes: modes, Base: base, SessionsDir: cfg.SessionsDir(), ManagedOnly: policy.ManagedRulesOnly}
 
-	var rules []kernel.ApprovalRule
+	rules, warnings := policy.ApprovalRules(base)
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "glados: managed rule: %v\n", w)
+	}
 	for i, s := range cfg.DenyRules {
 		parsed, err := perm.ParseRule(fmt.Sprintf("agent:user:deny:%d", i), s, kernel.RuleDeny, base)
 		if err != nil {
@@ -44,7 +70,11 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 		}
 		rules = append(rules, parsed...)
 	}
-	for i, s := range cfg.AllowRules {
+	allow := cfg.AllowRules
+	if policy.ManagedRulesOnly {
+		allow = nil // allowManagedPermissionRulesOnly：用户的放行规则不算数
+	}
+	for i, s := range allow {
 		parsed, err := perm.ParseRule(fmt.Sprintf("agent:user:allow:%d", i), s, kernel.RuleAllow, base)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "glados: ignoring allow rule: %v\n", err)
@@ -63,8 +93,11 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	if len(rules) > 0 {
 		opts = append(opts, kernel.WithApprovalRules(rules...))
 	}
-	return &permissions{broker: broker, modes: modes, mode: mode}, opts, nil
+	return &permissions{broker: broker, modes: modes, mode: mode, policy: policy, rules: rules}, opts, nil
 }
+
+// Announcements 是托管设置里的公司公告，会话开始时给前端看。
+func (a *Agent) Announcements() []string { return a.policy.Announcements }
 
 // SetAsk 接上问人的前端；不接就没人能批，要审批的调用一律拒绝（-p 照 Claude Code 这么做）。会话开始前调用。
 func (a *Agent) SetAsk(ask func(ctx context.Context, q perm.Question) (perm.Answer, error)) {

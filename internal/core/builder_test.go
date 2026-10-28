@@ -24,6 +24,7 @@ func testConfig(t *testing.T) *config.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.PolicyPaths = nil // 不读本机的公司策略，测试结果才稳定
 	return cfg
 }
 

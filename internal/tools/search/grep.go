@@ -114,6 +114,9 @@ func Grep(ws *fs.Workspace) kernel.Tool {
 		defer root.Close()
 
 		keep := func(abs string) bool {
+			if ws.Hidden(abs) {
+				return false // Read 规则挡住的文件，内容也不能经 Grep 漏出去
+			}
 			rel := relTo(start.Dir, abs) // glob 按文件所在目录（工作目录或额外目录）的相对路径比
 			if in.Glob != "" && !globMatch(in.Glob, rel) {
 				return false

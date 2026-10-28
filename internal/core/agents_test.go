@@ -152,3 +152,72 @@ func TestSubagentSnapshotUnderRootMessage(t *testing.T) {
 		t.Errorf("snapshot index: %s", idx)
 	}
 }
+
+// 托管设置在装配时生效：defaultMode、禁用 bypass、env 并入进程、Grep 不把 Read 规则挡住的文件内容漏出来。
+func TestManagedPolicy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := testConfig(t)
+	policy := filepath.Join(t.TempDir(), "managed.json")
+	if err := os.WriteFile(policy, []byte(`{"permissions":{"deny":["Read(**/.env)"],"defaultMode":"acceptEdits","disableBypassPermissionsMode":"disable"},
+		"env":{"GLADOS_TEST_MANAGED":"on"},"companyAnnouncements":["hello"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PolicyPaths = []string{policy}
+	if err := os.WriteFile(filepath.Join(cfg.Workdir, ".env"), []byte("SECRET=needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.Workdir, "app.go"), []byte("// needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GLADOS_TEST_MANAGED", "off")
+
+	bypass := *cfg
+	bypass.PermissionMode = "bypassPermissions"
+	if _, err := BuildWithProvider(&bypass, providertest.NewScriptProvider(provider.APIAnthropicMessages)); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("bypass must be refused: %v", err)
+	}
+
+	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+		toolCallSteps("g1", "Grep", `{"pattern":"needle","output_mode":"content"}`),
+		toolCallSteps("r1", "Read", `{"file_path":".env"}`),
+		toolCallSteps("w1", "Write", `{"file_path":"new.txt","content":"x"}`),
+		textSteps("done"))
+	ag, err := BuildWithProvider(cfg, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ag.Close(ctx) }()
+	if os.Getenv("GLADOS_TEST_MANAGED") != "on" || strings.Join(ag.Announcements(), "") != "hello" {
+		t.Errorf("env %q announcements %v", os.Getenv("GLADOS_TEST_MANAGED"), ag.Announcements())
+	}
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ag.SetMode(sess, "bypassPermissions"); err == nil {
+		t.Error("switching to bypass must be refused too")
+	}
+	for _, err := range sess.Run(ctx, kernel.Text("go")) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	results := map[string]string{}
+	for _, m := range sp.Requests()[3].Messages {
+		for _, b := range m.Content {
+			if r, ok := b.(*message.ToolResultBlock); ok {
+				results[r.CallID] = string(r.Outcome) + ": " + (message.Message{Content: r.Content}).Text()
+			}
+		}
+	}
+	if !strings.Contains(results["g1"], "app.go:1:") || strings.Contains(results["g1"], "SECRET") {
+		t.Errorf("grep leaked a denied file: %q", results["g1"])
+	}
+	if !strings.HasPrefix(results["r1"], "denied") || !strings.Contains(results["r1"], "organization") {
+		t.Errorf("read of .env: %q", results["r1"])
+	}
+	if !strings.HasPrefix(results["w1"], "success") {
+		t.Errorf("defaultMode acceptEdits should let Write run: %q", results["w1"])
+	}
+}

@@ -19,6 +19,7 @@ func TestSessionRunCancelable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.PolicyPaths = nil // 不读本机的公司策略
 	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages, textSteps("hello"))
 	ag, err := newAgent(cfg, nil, kernel.WithModel(provider.ModelRef{Provider: sp, Model: "m"}))
 	if err != nil {

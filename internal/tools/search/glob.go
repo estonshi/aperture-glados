@@ -63,6 +63,9 @@ func Glob(ws *fs.Workspace) kernel.Tool {
 		}
 		var hits []hit
 		err = walk(ctx, dir, func(abs string) bool {
+			if ws.Hidden(abs) {
+				return true
+			}
 			if ok, _ := doublestar.Match(in.Pattern, filepath.ToSlash(relTo(dir.Abs(), abs))); ok {
 				h := hit{rel: ws.Display(abs)}
 				if fi, err := root.Lstat(relTo(dir.Dir, abs)); err == nil {
