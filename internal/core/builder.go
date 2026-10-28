@@ -23,7 +23,7 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws, err := fs.NewWorkspace(cfg.Workdir)
+	ws, err := fs.NewWorkspace(cfg.Workdir, cfg.SessionsDir())
 	if err != nil {
 		return nil, err
 	}
@@ -39,6 +39,8 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 		kernel.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 		kernel.WithLimits(kernel.Limits{MaxSteps: 200}),
 		kernel.WithTool(fs.Read(ws)),
+		kernel.WithTool(fs.Write(ws)),
+		kernel.WithTool(fs.Edit(ws)),
 	}
 	opts = append(opts, caps...)
 	opts = append(opts, promptOptions(cfg)...)

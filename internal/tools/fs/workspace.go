@@ -6,14 +6,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/estonshi/aperture-potatos/kernel"
 )
+
+// MessageUUIDKey 是输入 Metadata 里 App 消息 uuid 的键，快照按它分组（dev-docs/05-tools.md §5.7）。
+const MessageUUIDKey = "uuid"
 
 // Workspace 是工具能碰的目录；--add-dir 的额外目录在 M3 加。
 type Workspace struct {
-	dir string
+	dir         string
+	sessionsDir string
+
+	mu    sync.Mutex
+	reads map[string]map[string]stamp // 会话 id → 相对路径 → 上次读或写之后的状态
 }
 
-func NewWorkspace(dir string) (*Workspace, error) {
+// stamp 用来判断文件在模型读过之后有没有被别人改过。
+type stamp struct {
+	mod  time.Time
+	size int64
+}
+
+func NewWorkspace(dir, sessionsDir string) (*Workspace, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -23,7 +40,7 @@ func NewWorkspace(dir string) (*Workspace, error) {
 	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", abs)
 	}
-	return &Workspace{dir: abs}, nil
+	return &Workspace{dir: abs, sessionsDir: sessionsDir, reads: map[string]map[string]stamp{}}, nil
 }
 
 // Resolve 把模型给的路径变成相对工作目录的路径；相对路径按工作目录解析。
@@ -41,7 +58,51 @@ func (w *Workspace) Resolve(p string) (string, error) {
 	return rel, nil
 }
 
-// Open 每次现开 os.Root，不用管它的生命周期；符号链接指到工作目录外会在这里报错。
-func (w *Workspace) Open(rel string) (*os.File, error) {
-	return os.OpenInRoot(w.dir, rel)
+// root 每次现开，不用管 os.Root 的生命周期；符号链接指到工作目录外会在用它时报错。
+func (w *Workspace) root() (*os.Root, error) { return os.OpenRoot(w.dir) }
+
+func (w *Workspace) markRead(sessionID, rel string, fi os.FileInfo) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	m := w.reads[sessionID]
+	if m == nil {
+		m = map[string]stamp{}
+		w.reads[sessionID] = m
+	}
+	m[rel] = stamp{mod: fi.ModTime(), size: fi.Size()}
+}
+
+func (w *Workspace) forget(sessionID, rel string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.reads[sessionID], rel)
+}
+
+// checkFresh 照 Claude Code：改已有文件前必须在本会话读过，且读过之后没被改过。
+func (w *Workspace) checkFresh(sessionID, rel, shown string, fi os.FileInfo) error {
+	w.mu.Lock()
+	st, ok := w.reads[sessionID][rel]
+	w.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%s has not been read yet. Read it first, then change it", shown)
+	}
+	if !st.mod.Equal(fi.ModTime()) || st.size != fi.Size() {
+		return fmt.Errorf("%s has changed since you last read it. Read it again before changing it", shown)
+	}
+	return nil
+}
+
+// sessionID 在单测里 tc 没有会话，返回空串。
+func sessionID(tc *kernel.ToolContext) string {
+	if tc == nil || tc.Session() == nil {
+		return ""
+	}
+	return tc.Session().Info().SessionID
+}
+
+func messageUUID(tc *kernel.ToolContext) string {
+	if tc == nil {
+		return ""
+	}
+	return tc.InputMetadata()[MessageUUIDKey]
 }

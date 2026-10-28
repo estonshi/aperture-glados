@@ -42,7 +42,7 @@ func TestRead(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	ws, err := NewWorkspace(dir)
+	ws, err := NewWorkspace(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
