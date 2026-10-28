@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,5 +220,89 @@ func TestManagedPolicy(t *testing.T) {
 	}
 	if !strings.HasPrefix(results["w1"], "success") {
 		t.Errorf("defaultMode acceptEdits should let Write run: %q", results["w1"])
+	}
+}
+
+// settings.json 的 hook 在装配时接上：allow 免掉 default 模式的审批、退出码 2 拦下调用、UserPromptSubmit 的输出进上下文。
+func TestSettingsHooks(t *testing.T) {
+	cfg := testConfig(t)
+	settings := `{"hooks":{
+		"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"allow\"}}'"}]},
+			{"matcher":"Glob","hooks":[{"type":"command","command":"echo 'globs are off' >&2; exit 2"}]}],
+		"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo hook-context-marker"}]}]}}`
+	if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reqs, outcome := runScript(t, cfg,
+		toolCallSteps("w1", "Write", `{"file_path":"made.txt","content":"x"}`),
+		toolCallSteps("g1", "Glob", `{"pattern":"*"}`),
+		textSteps("done"))
+	if outcome != "completed" || len(reqs) != 3 {
+		t.Fatalf("outcome %s after %d requests", outcome, len(reqs))
+	}
+	first, _ := json.Marshal(reqs[0].Messages)
+	if !strings.Contains(string(first), "hook-context-marker") {
+		t.Errorf("UserPromptSubmit stdout did not reach the model: %s", first)
+	}
+	results := map[string]string{}
+	for _, m := range reqs[2].Messages {
+		for _, b := range m.Content {
+			if r, ok := b.(*message.ToolResultBlock); ok {
+				results[r.CallID] = string(r.Outcome) + ": " + (message.Message{Content: r.Content}).Text()
+			}
+		}
+	}
+	if !strings.HasPrefix(results["w1"], "success") {
+		t.Errorf("the hook's allow must skip the approval: %q", results["w1"])
+	}
+	if !strings.HasPrefix(results["g1"], "denied") || !strings.Contains(results["g1"], "globs are off") {
+		t.Errorf("exit 2 must deny: %q", results["g1"])
+	}
+}
+
+// 子 agent 里的工具调用也过 hook，带上子 agent 的类型；SubagentStart / SubagentStop 按类型匹配。
+func TestSubagentHooks(t *testing.T) {
+	cfg := testConfig(t)
+	log := filepath.Join(t.TempDir(), "hooks.log")
+	dump := `{"type":"command","command":"cat >> '` + log + `'; echo >> '` + log + `'"}`
+	settings := `{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[` + dump + `]}],
+		"SubagentStart":[{"matcher":"Explore","hooks":[` + dump + `]}],"SubagentStop":[{"matcher":"Explore","hooks":[` + dump + `]}]}}`
+	if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ag, err := BuildWithProvider(cfg, providertest.NewScriptProvider(provider.APIAnthropicMessages, // 不能用 runScript：它绕过 compat，模型叫不到 Agent
+		toolCallSteps("p1", "Agent", `{"subagent_type":"Explore","description":"look","prompt":"Read a.txt"}`),
+		toolCallSteps("k1", "Read", `{"file_path":"a.txt"}`),
+		textSteps("nothing there"),
+		textSteps("done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ag.Close(ctx) }()
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range sess.Run(ctx, kernel.Text("go")) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var in map[string]any
+		if err := json.Unmarshal([]byte(line), &in); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		events = append(events, fmt.Sprint(in["hook_event_name"], ":", in["agent_type"]))
+	}
+	if got := strings.Join(events, " "); got != "SubagentStart:Explore PreToolUse:Explore SubagentStop:Explore" {
+		t.Errorf("hooks fired: %s", got)
 	}
 }

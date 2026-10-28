@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/estonshi/aperture-potatos/kernel"
 
@@ -93,6 +94,14 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	if len(rules) > 0 {
 		opts = append(opts, kernel.WithApprovalRules(rules...))
 	}
+	hooks, warnings := perm.NewHooks(policy, filepath.Join(cfg.ConfigDir, "settings.json"), broker)
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "glados: hooks: %v\n", w)
+	}
+	if cfg.Model.API == config.APIAnthropic && cfg.Model.BaseURL != "" {
+		hooks.Env = []string{"ANTHROPIC_BASE_URL=" + cfg.Model.BaseURL} // --base-url 给的地址进程环境里没有，云枢 hook 要看它（§6.7）
+	}
+	opts = append(opts, hooks.Options()...)
 	return &permissions{broker: broker, modes: modes, mode: mode, policy: policy, rules: rules}, opts, nil
 }
 

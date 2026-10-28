@@ -60,7 +60,7 @@ func TestLoadTiers(t *testing.T) {
 }
 
 func TestPolicyPaths(t *testing.T) {
-	got := PolicyPaths("darwin", "/Users/u")
+	got := PolicyPaths("darwin", "/Users/u", true)
 	want := []string{
 		"/Library/Managed Preferences/com.aperture.glados.plist",
 		"/Library/Application Support/GLaDOS/managed-settings.json",
@@ -71,8 +71,11 @@ func TestPolicyPaths(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("darwin: %q", got)
 	}
-	if got := PolicyPaths("linux", "/home/u"); got[0] != "/etc/glados/managed-settings.json" || got[1] != "/etc/claude-code/managed-settings.json" {
+	if got := PolicyPaths("linux", "/home/u", true); got[0] != "/etc/glados/managed-settings.json" || got[1] != "/etc/claude-code/managed-settings.json" {
 		t.Errorf("linux: %q", got)
+	}
+	if got := PolicyPaths("darwin", "/Users/u", false); strings.Join(got, "|") != strings.Join(want[:2], "|") {
+		t.Errorf("without claude code: %q", got)
 	}
 }
 

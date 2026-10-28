@@ -40,6 +40,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return nil
 	})
 	fl.BoolVar(&f.EnableBash, "enable-bash", false, "let the model run shell commands (no sandbox yet)")
+	fl.BoolVar(&f.ClaudeCodePolicy, "claude-code-policy", false, "also enforce Claude Code's managed settings (rules, env, hooks), not only GLaDOS's own")
 	fl.StringVar(&f.PermissionMode, "permission-mode", "", "default (default), acceptEdits, plan, bypassPermissions or rules")
 	fl.StringVar(&f.AllowedTools, "allowedTools", "", `rules that run without asking, e.g. "Bash(git status), Edit(src/**)"`)
 	fl.StringVar(&f.DisallowedTools, "disallowedTools", "", `rules that are always refused, e.g. "Bash(git push:*)"`)

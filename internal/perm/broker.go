@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,10 +56,12 @@ type Broker struct {
 	SessionsDir string                                 // 「始终允许」的规则串存在 <sessions_dir>/<id>.allow.json
 	ManagedOnly bool                                   // 托管策略 allowManagedPermissionRulesOnly：不再记「始终允许」
 	OnForever   func(sessionID string, rules []string) // 「以后都允许」：App 把规则串存进自己的 allowRules
+	Notify      func(env kernel.HookEnv, tool string)  // 问人之前通知 Claude Code 的 Notification hook，由 NewHooks 接上
 
-	mu       sync.Mutex
-	sessions map[string]*kernel.Session
-	allow    []kernel.ApprovalRule // 和运行期 allow 规则同一批，兜住 hook 发起的 ask（§6.4.3）
+	mu          sync.Mutex
+	sessions    map[string]*kernel.Session
+	allow       []kernel.ApprovalRule // 和运行期 allow 规则同一批，兜住 hook 发起的 ask（§6.4.3）
+	hookAllowed map[string]string     // PreToolUse hook 回了 allow 的调用：会话 id/call id → 根会话（§6.8）
 }
 
 // Track 让 Broker 能在根会话上加运行期规则，并装回这个会话以前记下的「始终允许」。
@@ -83,7 +87,31 @@ func (b *Broker) Track(sess *kernel.Session) error {
 func (b *Broker) Forget(sessionID string) {
 	b.mu.Lock()
 	delete(b.sessions, sessionID)
+	maps.DeleteFunc(b.hookAllowed, func(_, root string) bool { return root == sessionID })
 	b.mu.Unlock()
+}
+
+// hookAllow 记下 PreToolUse hook 放行的调用；要人回答的两个工具不算，hook 替不了人。
+func (b *Broker) hookAllow(env kernel.HookEnv, tool, callID string) {
+	if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hookAllowed == nil {
+		b.hookAllowed = map[string]string{}
+	}
+	b.hookAllowed[env.SessionID+"/"+callID] = rootSession(env)
+}
+
+// takeHookAllow 用掉一次 hook 的放行；托管或用户写明的 ask 规则照样问人，hook 只免掉权限模式带来的那一问。
+func (b *Broker) takeHookAllow(req kernel.ApprovalRequest) bool {
+	key := req.SessionID + "/" + req.Call.CallID
+	b.mu.Lock()
+	_, ok := b.hookAllowed[key]
+	delete(b.hookAllowed, key)
+	b.mu.Unlock()
+	return ok && !slices.ContainsFunc(req.Rules, func(r kernel.MatchedRule) bool { return r.Action == kernel.RuleAsk && r.Scope == "agent" })
 }
 
 // Approve 是 kernel.WithApprover 的实现：Ask、超时、ctx 谁先到听谁的，ctx 一取消立刻拒绝，内核只给 1 秒宽限（§6.5）。
@@ -93,11 +121,14 @@ func (b *Broker) Approve(ctx context.Context, req kernel.ApprovalRequest) (dec k
 			dec, err = deny("The approval failed."), nil
 		}
 	}()
-	if b.allowed(req.Call) {
+	if b.takeHookAllow(req) || b.allowed(req.Call) {
 		return kernel.ApprovalDecision{Verdict: kernel.VerdictApprove}, nil
 	}
 	if b.Ask == nil {
 		return deny("No one is available to approve this call."), nil
+	}
+	if b.Notify != nil {
+		b.Notify(req.HookEnv, req.Call.Name)
 	}
 	q := b.question(req)
 	timeout := b.Timeout
