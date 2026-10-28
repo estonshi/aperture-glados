@@ -6,6 +6,8 @@ import (
 
 	"github.com/estonshi/aperture-potatos/event"
 	"github.com/estonshi/aperture-potatos/message"
+
+	"github.com/estonshi/aperture-glados/internal/tools/compat"
 )
 
 // Event 是展平后的 potatOS 事件；Data 是本包的某个载荷类型，还没映射的类型 Data 为 nil，原样转发用 Native。
@@ -166,7 +168,7 @@ func fromEvent(ev event.Event) Event {
 	return out
 }
 
-// fromPayload 只映射宿主层现在用到的类型，新前端要用别的类型时在这里补。
+// fromPayload 只映射宿主层现在用到的类型，新前端要用别的类型时在这里补；工具名和参数一律换成 Claude Code 的（dev-docs/05-tools.md §5.1）。
 func fromPayload(p event.Payload) any {
 	switch d := p.(type) {
 	case *event.SessionStarted:
@@ -193,13 +195,13 @@ func fromPayload(p event.Payload) any {
 	case *event.ReasoningCompleted:
 		return &ReasoningCompleted{MessageID: d.MessageID, BlockIndex: d.BlockIndex, Text: d.Text}
 	case *event.ToolCallCompleted:
-		return &ToolCallCompleted{MessageID: d.MessageID, CallID: d.CallID, Name: d.Name, Input: d.Input, InputError: d.InputError}
+		return &ToolCallCompleted{MessageID: d.MessageID, CallID: d.CallID, Name: compat.ModelName(d.Name), Input: compat.ModelInput(d.Name, d.Input), InputError: d.InputError}
 	case *event.ToolStarted:
-		return &ToolStarted{CallID: d.CallID, Name: d.Name, Input: d.Input, Movable: d.Movable}
+		return &ToolStarted{CallID: d.CallID, Name: compat.ModelName(d.Name), Input: compat.ModelInput(d.Name, d.Input), Movable: d.Movable}
 	case *event.ToolCompleted:
-		return &ToolCompleted{CallID: d.CallID, Name: d.Name, Outcome: string(d.Outcome), IsError: d.IsError, Content: fromContent(d.Content), Structured: d.Structured, DurationMs: d.DurationMs}
+		return &ToolCompleted{CallID: d.CallID, Name: compat.ModelName(d.Name), Outcome: string(d.Outcome), IsError: d.IsError, Content: fromContent(d.Content), Structured: d.Structured, DurationMs: d.DurationMs}
 	case *event.ApprovalRequested:
-		return &ApprovalRequested{ApprovalID: d.ApprovalID, CallID: d.CallID, Name: d.Name, Input: d.Input}
+		return &ApprovalRequested{ApprovalID: d.ApprovalID, CallID: d.CallID, Name: compat.ModelName(d.Name), Input: compat.ModelInput(d.Name, d.Input)}
 	case *event.ApprovalResolved:
 		return &ApprovalResolved{ApprovalID: d.ApprovalID, CallID: d.CallID, Verdict: d.Verdict, Reason: d.Reason, By: d.By}
 	case *event.UsageUpdated:

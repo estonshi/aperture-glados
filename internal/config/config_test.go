@@ -45,6 +45,17 @@ func TestLoadOneMillionSuffix(t *testing.T) {
 	}
 }
 
+func TestLoadTiers(t *testing.T) {
+	cfg, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, envOf(map[string]string{
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "c1-claude-haiku-5-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Model.Tiers) != 2 || cfg.Model.Tiers["haiku"] != "c1-claude-haiku-5-5" || cfg.Model.Tiers["opus"] != "claude-opus-5-5" {
+		t.Errorf("tiers = %v", cfg.Model.Tiers)
+	}
+}
+
 func TestLoadUnknownAPI(t *testing.T) {
 	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: "nope"}, envOf(nil)); err == nil {
 		t.Error("want error for unknown api")

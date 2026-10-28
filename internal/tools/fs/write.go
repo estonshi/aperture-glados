@@ -58,7 +58,7 @@ func Write(ws *Workspace) kernel.Tool {
 		case !errors.Is(err, os.ErrNotExist):
 			return kernel.ErrorResult("Cannot write %s: %v", in.FilePath, err), nil
 		}
-		if err := ws.snapshot(root, sid, messageUUID(tc), rel); err != nil {
+		if err := ws.snapshot(root, tc, rel); err != nil {
 			return kernel.ToolResult{}, err
 		}
 		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {

@@ -5,6 +5,8 @@ import (
 
 	"github.com/estonshi/aperture-potatos/message"
 	"github.com/estonshi/aperture-potatos/provider"
+
+	"github.com/estonshi/aperture-glados/internal/tools/compat"
 )
 
 // Block 是宿主层看到的内容块，协议层再把它转成各自的形状（dev-docs/08-protocol.md §8.2.4）。
@@ -37,9 +39,9 @@ func fromBlock(b message.Block) (Block, bool) {
 	case *message.ReasoningBlock:
 		return Block{Type: "thinking", Text: b.Text, Signature: signature(b.Native)}, true
 	case *message.ToolCallBlock:
-		return Block{Type: "tool_use", ID: b.ID, Name: b.Name, Input: b.Input}, true
+		return Block{Type: "tool_use", ID: b.ID, Name: compat.ModelName(b.Name), Input: compat.ModelInput(b.Name, b.Input)}, true
 	case *message.ToolResultBlock:
-		return Block{Type: "tool_result", ID: b.CallID, Name: b.Name, IsError: b.IsError, Content: fromContent(b.Content)}, true
+		return Block{Type: "tool_result", ID: b.CallID, Name: compat.ModelName(b.Name), IsError: b.IsError, Content: fromContent(b.Content)}, true
 	}
 	return Block{}, false
 }

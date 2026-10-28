@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,21 @@ func TestOutcomeMatchesKernel(t *testing.T) {
 		if string(ours) != string(theirs) {
 			t.Errorf("Outcome %q drifted from kernel %q", ours, theirs)
 		}
+	}
+}
+
+func TestHostSeesClaudeCodeNames(t *testing.T) {
+	in := json.RawMessage(`{"agent_type":"Explore","prompt":"p","background":true}`)
+	got := fromPayload(&event.ToolCallCompleted{CallID: "c1", Name: "subagent", Input: in})
+	if d := got.(*ToolCallCompleted); d.Name != "Agent" || string(d.Input) != `{"subagent_type":"Explore","prompt":"p","run_in_background":true}` {
+		t.Errorf("tool_call.completed: %+v", d)
+	}
+	if d := fromPayload(&event.ApprovalRequested{CallID: "c1", Name: "subagent", Input: in}).(*ApprovalRequested); d.Name != "Agent" {
+		t.Errorf("approval.requested: %+v", d)
+	}
+	blocks := fromContent(message.Content{&message.ToolCallBlock{ID: "c1", Name: "subagent", Input: in}, &message.ToolResultBlock{CallID: "c1", Name: "subagent"}})
+	if blocks[0].Name != "Agent" || blocks[1].Name != "Agent" || !strings.Contains(string(blocks[0].Input), "subagent_type") {
+		t.Errorf("blocks: %+v", blocks)
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/estonshi/aperture-potatos/kernel"
 )
 
 // 快照存在 <sessions_dir>/<session_id>.files/<message_uuid>/，跟着会话文件一起清理（dev-docs/05-tools.md §5.7）。
@@ -29,8 +31,9 @@ func (w *Workspace) groupDir(sessionID, group string) string {
 	return filepath.Join(w.sessionsDir, unsafeName.ReplaceAllString(sessionID, "_")+".files", unsafeName.ReplaceAllString(group, "_"))
 }
 
-// snapshot 在改 rel 之前调用；同一条消息里同一文件只留第一次改之前的版本，没有 uuid 的输入不记。
-func (w *Workspace) snapshot(root *os.Root, sessionID, group, rel string) error {
+// snapshot 在改 rel 之前调用；同一条消息里同一文件只留第一次改之前的版本，找不到消息 uuid 时不记。
+func (w *Workspace) snapshot(root *os.Root, tc *kernel.ToolContext, rel string) error {
+	sessionID, group := w.snapshotTarget(tc)
 	if group == "" || w.sessionsDir == "" {
 		return nil
 	}

@@ -32,8 +32,12 @@ type ModelConfig struct {
 	Name          string
 	BaseURL       string
 	APIKey        string
-	ContextWindow int // 0 表示用模型自己的窗口
+	ContextWindow int               // 0 表示用模型自己的窗口
+	Tiers         map[string]string // Agent 工具 model 参数的档名 → 模型名；只列配置了的档
 }
+
+// Tiers 是 Claude Code 的四个档名，按 ANTHROPIC_DEFAULT_<档>_MODEL 配置，App 也是这么传的（dev-docs/15-aperture-desktop.md §15.4）。
+var Tiers = []string{"haiku", "sonnet", "opus", "fable"}
 
 // SessionsDir 不叫 sessions：App 把配置目录当 Claude Code 的配置目录用，Claude Code 自己会用 sessions/。
 func (c *Config) SessionsDir() string { return filepath.Join(c.ConfigDir, "store") }
@@ -94,6 +98,14 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 	}
 	if name, ok := strings.CutSuffix(cfg.Model.Name, oneMillionSuffix); ok {
 		cfg.Model.Name, cfg.Model.ContextWindow = name, 1_000_000
+	}
+	for _, tier := range Tiers {
+		if m := getenv("ANTHROPIC_DEFAULT_" + strings.ToUpper(tier) + "_MODEL"); m != "" {
+			if cfg.Model.Tiers == nil {
+				cfg.Model.Tiers = map[string]string{}
+			}
+			cfg.Model.Tiers[tier] = strings.TrimSuffix(m, oneMillionSuffix)
+		}
 	}
 	return cfg, nil
 }

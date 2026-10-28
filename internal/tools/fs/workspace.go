@@ -2,6 +2,7 @@
 package fs
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,8 +21,9 @@ type Workspace struct {
 	dir         string
 	sessionsDir string
 
-	mu    sync.Mutex
-	reads map[string]map[string]stamp // 会话 id → 相对路径 → 上次读或写之后的状态
+	mu      sync.Mutex
+	reads   map[string]map[string]stamp // 会话 id → 相对路径 → 上次读或写之后的状态
+	current map[string]string           // 根会话 id → 最近一条带 uuid 的输入，子 agent 和后台任务改的文件记到它名下
 }
 
 // stamp 用来判断文件在模型读过之后有没有被别人改过。
@@ -40,7 +42,7 @@ func NewWorkspace(dir, sessionsDir string) (*Workspace, error) {
 	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", abs)
 	}
-	return &Workspace{dir: abs, sessionsDir: sessionsDir, reads: map[string]map[string]stamp{}}, nil
+	return &Workspace{dir: abs, sessionsDir: sessionsDir, reads: map[string]map[string]stamp{}, current: map[string]string{}}, nil
 }
 
 // Resolve 把模型给的路径变成相对工作目录的路径；相对路径按工作目录解析。
@@ -103,9 +105,36 @@ func sessionID(tc *kernel.ToolContext) string {
 	return tc.Session().Info().SessionID
 }
 
-func messageUUID(tc *kernel.ToolContext) string {
-	if tc == nil {
-		return ""
+// snapshotTarget 决定快照记在哪个会话、哪条消息下：输入自带 uuid 就用它；子 agent 和后台任务没有，记到根会话当前那条消息上。
+func (w *Workspace) snapshotTarget(tc *kernel.ToolContext) (session, group string) {
+	if tc == nil || tc.Session() == nil {
+		return "", ""
 	}
-	return tc.InputMetadata()[MessageUUIDKey]
+	if u := tc.InputMetadata()[MessageUUIDKey]; u != "" {
+		return sessionID(tc), u
+	}
+	p := tc.Path()
+	if len(p) == 0 {
+		return "", ""
+	}
+	root := p[0].SessionID
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return root, w.current[root]
+}
+
+// PromptHook 记下根会话最近一条输入的 uuid；只有 user_prompt_submit 看得到输入的 Metadata。
+func (w *Workspace) PromptHook() kernel.Option {
+	return kernel.WithHook(kernel.UserPromptSubmit, "fs-message-uuid", func(ctx context.Context, in kernel.UserPromptSubmitInput) (kernel.UserPromptSubmitOutput, error) {
+		if len(in.Path) == 0 {
+			for _, p := range in.Inputs {
+				if u := p.Metadata[MessageUUIDKey]; u != "" {
+					w.mu.Lock()
+					w.current[in.SessionID] = u
+					w.mu.Unlock()
+				}
+			}
+		}
+		return kernel.UserPromptSubmitOutput{}, nil
+	})
 }

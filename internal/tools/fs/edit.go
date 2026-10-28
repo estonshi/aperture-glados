@@ -93,7 +93,7 @@ func Edit(ws *Workspace) kernel.Tool {
 			updated = content[:at] + newS + content[at+len(oldS):]
 		}
 
-		if err := ws.snapshot(root, sid, messageUUID(tc), rel); err != nil {
+		if err := ws.snapshot(root, tc, rel); err != nil {
 			return kernel.ToolResult{}, err
 		}
 		if err := root.WriteFile(rel, []byte(updated), fi.Mode().Perm()); err != nil {

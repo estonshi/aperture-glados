@@ -1,0 +1,153 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/estonshi/aperture-potatos/event"
+	"github.com/estonshi/aperture-potatos/kernel"
+	"github.com/estonshi/aperture-potatos/message"
+	"github.com/estonshi/aperture-potatos/provider"
+	"github.com/estonshi/aperture-potatos/provider/providertest"
+)
+
+func toolNames(req *provider.Request) []string {
+	var names []string
+	for _, td := range req.Tools {
+		names = append(names, td.Name)
+	}
+	return names
+}
+
+func schemaOf(req *provider.Request, name string) string {
+	for _, td := range req.Tools {
+		if td.Name == name {
+			return string(td.InputSchema)
+		}
+	}
+	return ""
+}
+
+// 模型看到和调用的都是 Claude Code 的 Agent / subagent_type / run_in_background，子会话用档里的模型和调用给的强度。
+func TestAgentThroughCompat(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := testConfig(t)
+	cfg.EnableBash = true
+	cfg.Model.Tiers = map[string]string{"haiku": "m-haiku", "opus": "m-opus"}
+	if err := os.WriteFile(filepath.Join(cfg.Workdir, "notes.txt"), []byte("alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+		toolCallSteps("p1", "Agent", `{"subagent_type":"Explore","description":"read notes","prompt":"Read notes.txt","model":"haiku","effort":"low"}`),
+		toolCallSteps("k1", "Read", `{"file_path":"notes.txt"}`),
+		textSteps("notes.txt says alpha"),
+		textSteps("done"))
+	ag, err := BuildWithProvider(cfg, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ag.Close(ctx) }()
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := ""
+	for ev, err := range sess.Run(ctx, kernel.Text("go")) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, ok := ev.Data.(*event.TurnCompleted); ok && len(ev.Path) == 0 {
+			outcome = d.Outcome
+		}
+	}
+	reqs := sp.Requests()
+	if outcome != "completed" || len(reqs) != 4 {
+		t.Fatalf("outcome %q after %d requests", outcome, len(reqs))
+	}
+
+	main := reqs[0]
+	names := toolNames(main)
+	if !slices.Contains(names, "Agent") || slices.Contains(names, "subagent") {
+		t.Errorf("main tools: %v", names)
+	}
+	agentSchema := schemaOf(main, "Agent")
+	for _, want := range []string{`"subagent_type"`, `"run_in_background"`, `"haiku"`, `"opus"`, `"inherit"`, `"xhigh"`, "Explore", "Plan", "general-purpose"} {
+		if !strings.Contains(agentSchema, want) && !strings.Contains(main.Tools[slices.Index(names, "Agent")].Description, want) {
+			t.Errorf("Agent definition lacks %s", want)
+		}
+	}
+	if strings.Contains(agentSchema, `"agent_type"`) || !strings.Contains(schemaOf(main, "Bash"), `"run_in_background"`) {
+		t.Errorf("kernel field names leaked: Agent %s / Bash %s", agentSchema, schemaOf(main, "Bash"))
+	}
+
+	child := reqs[1]
+	if child.Model != "m-haiku" || child.Params.Reasoning.Effort != "low" {
+		t.Errorf("child model %q effort %q", child.Model, child.Params.Reasoning.Effort)
+	}
+	for _, n := range toolNames(child) {
+		if !slices.Contains([]string{"Read", "Glob", "Grep", "ask_parent"}, n) {
+			t.Errorf("Explore got tool %s", n)
+		}
+	}
+
+	var sentCall *message.ToolCallBlock
+	for _, m := range reqs[3].Messages {
+		for _, b := range m.Content {
+			if c, ok := b.(*message.ToolCallBlock); ok && c.ID == "p1" {
+				sentCall = c
+			}
+		}
+	}
+	if sentCall == nil || sentCall.Name != "Agent" || !strings.Contains(string(sentCall.Input), `"subagent_type":"Explore"`) {
+		t.Errorf("history sent back to the model: %+v", sentCall)
+	}
+}
+
+// 子 agent 改的文件记到根会话、发起这一轮的那条消息下，回滚那条消息时能一起退。
+func TestSubagentSnapshotUnderRootMessage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := testConfig(t)
+	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+		toolCallSteps("p1", "Agent", `{"subagent_type":"general-purpose","description":"write","prompt":"Create made.txt"}`),
+		toolCallSteps("k1", "Write", `{"file_path":"made.txt","content":"x\n"}`),
+		textSteps("created"),
+		textSteps("done"))
+	ag, err := BuildWithProvider(cfg, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ag.Close(ctx) }()
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range sess.Run(ctx, kernel.Text("go"), kernel.WithMetadata(map[string]string{"uuid": "m1"})) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Workdir, "made.txt")); err != nil {
+		t.Fatal("subagent did not write the file")
+	}
+	idx, err := os.ReadFile(filepath.Join(cfg.SessionsDir(), sess.Info().SessionID+".files", "m1", "index.json"))
+	if err != nil {
+		t.Fatalf("no snapshot under the root session's message: %v", err)
+	}
+	var parsed struct {
+		Files []struct {
+			Path    string `json:"path"`
+			Existed bool   `json:"existed"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(idx, &parsed); err != nil || len(parsed.Files) != 1 || parsed.Files[0].Path != "made.txt" || parsed.Files[0].Existed {
+		t.Errorf("snapshot index: %s", idx)
+	}
+}
