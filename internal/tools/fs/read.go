@@ -28,14 +28,12 @@ type readIn struct {
 	Limit    int    `json:"limit,omitempty"`
 }
 
-// Read 的说明和入参说明是系统提示词的一部分，改之前先跟用户讨论（dev-docs/reminders.md 第 1 条）。
+// Read 的说明和入参说明是系统提示词的一部分，改之前先跟用户讨论；要尽量简洁（dev-docs/reminders.md 第 1 条）。
 func Read(ws *Workspace) kernel.Tool {
 	return kernel.NewTool(kernel.ToolSpec{
 		Name: "Read",
-		Description: "Reads a file from the local filesystem. file_path may be absolute or relative to the working directory; files outside the working directory cannot be read. " +
-			"By default it returns up to 2000 lines from the start of the file; use offset and limit to read a long file in parts. " +
-			"Lines are numbered like cat -n, starting at 1, and lines longer than 2000 characters are cut off. " +
-			"PNG, JPEG, GIF and WebP images are returned as images.",
+		Description: "Reads a file inside the working directory. Returns up to 2000 numbered lines (cat -n format); use offset and limit for long files. " +
+			"PNG, JPEG, GIF and WebP files are returned as images.",
 		InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {

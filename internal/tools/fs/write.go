@@ -17,13 +17,11 @@ type writeIn struct {
 	Content  string `json:"content"`
 }
 
-// Write 的说明和入参说明是系统提示词的一部分，改之前先跟用户讨论（dev-docs/reminders.md 第 1 条）。
+// Write 的说明和入参说明是系统提示词的一部分，改之前先跟用户讨论；要尽量简洁（dev-docs/reminders.md 第 1 条）。
 func Write(ws *Workspace) kernel.Tool {
 	return kernel.NewTool(kernel.ToolSpec{
-		Name: "Write",
-		Description: "Writes a file to the local filesystem, replacing the whole file; missing parent directories are created. " +
-			"To overwrite an existing file you must have read it with Read in this conversation, and it must not have changed since. " +
-			"Prefer Edit for changing part of a file.",
+		Name:        "Write",
+		Description: "Writes a whole file, creating parent directories as needed. An existing file must be Read first. Prefer Edit for partial changes.",
 		InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {

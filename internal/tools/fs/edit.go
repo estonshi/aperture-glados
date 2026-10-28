@@ -20,14 +20,11 @@ type editIn struct {
 	ReplaceAll bool   `json:"replace_all,omitempty"`
 }
 
-// Edit 的说明、入参说明和报错文本都是给模型看的，改之前先跟用户讨论（dev-docs/reminders.md 第 1 条）。
+// Edit 的说明、入参说明和报错文本都是给模型看的，改之前先跟用户讨论；要尽量简洁（dev-docs/reminders.md 第 1 条）。
 func Edit(ws *Workspace) kernel.Tool {
 	return kernel.NewTool(kernel.ToolSpec{
-		Name: "Edit",
-		Description: "Replaces exact text in a file. You must have read the file with Read in this conversation, and it must not have changed since. " +
-			"old_string must match the file exactly, including whitespace and indentation; copy it from the Read output without the line-number prefix. " +
-			"The edit fails if old_string is not found, or if it appears more than once and replace_all is not set; add surrounding lines to make it unique. " +
-			"Use Write to create a new file.",
+		Name:        "Edit",
+		Description: "Replaces exact text in a file you have Read. old_string must match exactly, including indentation, and be unique unless replace_all is set.",
 		InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
