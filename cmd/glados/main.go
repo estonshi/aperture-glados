@@ -35,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fl.StringVar(&f.BaseURL, "base-url", "", "API base URL, e.g. a gateway")
 	fl.StringVar(&f.Workdir, "cwd", "", "working directory (default: the current directory)")
 	fl.StringVar(&f.ConfigDir, "config-dir", "", "config directory (default: ~/.config/glados)")
+	fl.BoolVar(&f.EnableBash, "enable-bash", false, "let the model run shell commands (no sandbox or approval yet)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}

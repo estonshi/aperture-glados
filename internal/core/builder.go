@@ -12,6 +12,7 @@ import (
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/tools/fs"
 	"github.com/estonshi/aperture-glados/internal/tools/search"
+	"github.com/estonshi/aperture-glados/internal/tools/shell"
 )
 
 // Build 装配 agent；extra 排在最后，测试靠它换掉模型。审批 Broker、skills / memory / MCP 分别在 M3、M6 加。
@@ -44,6 +45,10 @@ func Build(cfg *config.Config, extra ...kernel.Option) (*kernel.Agent, error) {
 		kernel.WithTool(fs.Edit(ws)),
 		kernel.WithTool(search.Glob(ws)),
 		kernel.WithTool(search.Grep(ws)),
+	}
+	if cfg.EnableBash {
+		sh := shell.NewManager(cfg.Workdir)
+		opts = append(opts, kernel.WithTool(sh.Bash()), kernel.WithTool(sh.BashOutput()), kernel.WithTool(sh.KillShell()), sh.SessionEndHook())
 	}
 	opts = append(opts, caps...)
 	opts = append(opts, promptOptions(cfg)...)

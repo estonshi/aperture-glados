@@ -24,6 +24,7 @@ type Config struct {
 	ConfigDir    string
 	Model        ModelConfig
 	SystemPrompt string // 宿主给的替换提示词；空表示用 glados 自己的（dev-docs/04-core.md §4.3）
+	EnableBash   bool   // 独立 CLI 默认关，没有沙箱和审批前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
 }
 
 type ModelConfig struct {
@@ -44,14 +45,17 @@ type Flags struct {
 	API       string
 	Model     string
 	BaseURL   string
+
+	EnableBash bool
 }
 
 // Load 按 flag > 环境变量 > 默认值合并配置。
 func Load(f Flags, getenv func(string) string) (*Config, error) {
 	cfg := &Config{
-		Workdir:   f.Workdir,
-		ConfigDir: first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
-		Model:     ModelConfig{API: first(f.API, APIAnthropic)},
+		Workdir:    f.Workdir,
+		ConfigDir:  first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
+		Model:      ModelConfig{API: first(f.API, APIAnthropic)},
+		EnableBash: f.EnableBash,
 	}
 	if cfg.Workdir == "" {
 		wd, err := os.Getwd()
