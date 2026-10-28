@@ -18,7 +18,7 @@ const (
 
 // builtinAgents 是 Claude Code 自带的三种；App 传来的自定义子 agent 在 M5 接进来（dev-docs/05-tools.md §5.5）。
 func builtinAgents() []subagent.Def {
-	readOnly := []string{"Read", "Glob", "Grep"}
+	readOnly := []string{"Read", "Glob", "Grep", "WebFetch", "WebSearch"}
 	return []subagent.Def{
 		{Name: "general-purpose", Description: "General-purpose agent for research and multi-step tasks; has the same tools as you.", Instructions: instructions},
 		{Name: "Explore", Description: "Read-only agent for finding files and code and answering questions about the codebase.", Instructions: exploreInstructions, Tools: readOnly},

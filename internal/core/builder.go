@@ -16,6 +16,7 @@ import (
 	"github.com/estonshi/aperture-glados/internal/tools/plan"
 	"github.com/estonshi/aperture-glados/internal/tools/search"
 	"github.com/estonshi/aperture-glados/internal/tools/shell"
+	"github.com/estonshi/aperture-glados/internal/tools/web"
 )
 
 // Build 装配 agent；extra 排在最后。审批 Broker、skills / memory / MCP 分别在 M3、M6 加。
@@ -57,6 +58,8 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		kernel.WithTool(plan.TodoWrite()),
 		kernel.WithTool(plan.AskUserQuestion()),
 		kernel.WithTool(plan.ExitPlanMode()),
+		kernel.WithTool(web.Fetch(miniModel(cfg, p), nil)),
+		kernel.WithTool(web.Search()),
 		ws.PromptHook(),
 	}
 	if cfg.EnableBash {
@@ -66,6 +69,14 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	opts = append(opts, caps...)
 	opts = append(opts, promptOptions(cfg)...)
 	return kernel.New(append(opts, extra...)...)
+}
+
+// miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。
+func miniModel(cfg *config.Config, p provider.Provider) *provider.ModelRef {
+	if m, ok := cfg.Model.Tiers["haiku"]; ok {
+		return &provider.ModelRef{Provider: p, Model: m}
+	}
+	return nil
 }
 
 // SessionOptions 是每个会话（新建和 Resume）都要带的选项。

@@ -92,7 +92,7 @@ func TestAgentThroughCompat(t *testing.T) {
 		t.Errorf("child model %q effort %q", child.Model, child.Params.Reasoning.Effort)
 	}
 	for _, n := range toolNames(child) {
-		if !slices.Contains([]string{"Read", "Glob", "Grep", "ask_parent"}, n) {
+		if !slices.Contains([]string{"Read", "Glob", "Grep", "WebFetch", "WebSearch", "ask_parent"}, n) {
 			t.Errorf("Explore got tool %s", n)
 		}
 	}
