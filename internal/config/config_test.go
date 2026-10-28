@@ -1,0 +1,55 @@
+package config
+
+import "testing"
+
+func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestLoadPrecedence(t *testing.T) {
+	env := envOf(map[string]string{"ANTHROPIC_MODEL": "env-model", "ANTHROPIC_BASE_URL": "https://env.invalid", "ANTHROPIC_API_KEY": "k"})
+
+	cfg, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model.Name != "env-model" || cfg.Model.BaseURL != "https://env.invalid" || cfg.Model.APIKey != "k" || cfg.Model.API != APIAnthropic {
+		t.Errorf("env not applied: %+v", cfg.Model)
+	}
+	if cfg.SessionsDir() != "/cfg/store" {
+		t.Errorf("SessionsDir = %s", cfg.SessionsDir())
+	}
+
+	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", Model: "flag-model", BaseURL: "https://flag.invalid"}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model.Name != "flag-model" || cfg.Model.BaseURL != "https://flag.invalid" {
+		t.Errorf("flags should win: %+v", cfg.Model)
+	}
+
+	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, envOf(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model.Name != DefaultModel {
+		t.Errorf("default model = %s", cfg.Model.Name)
+	}
+}
+
+func TestLoadOneMillionSuffix(t *testing.T) {
+	cfg, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", Model: "claude-opus-5-5[1m]"}, envOf(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model.Name != "claude-opus-5-5" || cfg.Model.ContextWindow != 1_000_000 {
+		t.Errorf("got %+v", cfg.Model)
+	}
+}
+
+func TestLoadUnknownAPI(t *testing.T) {
+	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: "nope"}, envOf(nil)); err == nil {
+		t.Error("want error for unknown api")
+	}
+	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, envOf(nil)); err == nil {
+		t.Error("want error when openai api has no model")
+	}
+}

@@ -1,0 +1,53 @@
+[
+  {
+    "api": "anthropic.messages",
+    "model": "*claude-*",
+    "capabilities": {
+      "no_sampling": true,
+      "prompt_cache": {"explicit": true, "max_breakpoints": 4}
+    }
+  },
+  {
+    "api": "anthropic.messages",
+    "model": "*claude-fable-5-1*",
+    "capabilities": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "reasoning": {"modes": ["adaptive"], "default_on": true, "no_disable": true, "efforts": ["low", "medium", "high", "xhigh", "max"]},
+      "no_forced_tool_choice": true,
+      "thinking_prefix_bound": true
+    }
+  },
+  {
+    "api": "anthropic.messages",
+    "model": "*claude-opus-5-5*",
+    "capabilities": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "reasoning": {"modes": ["adaptive"], "default_on": true, "no_disable": true, "efforts": ["low", "medium", "high", "xhigh", "max"]},
+      "no_forced_tool_choice": true,
+      "thinking_prefix_bound": true
+    }
+  },
+  {
+    "api": "anthropic.messages",
+    "model": "*claude-sonnet-5-5*",
+    "capabilities": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "reasoning": {"modes": ["adaptive"], "default_on": true, "no_disable": true, "efforts": ["low", "medium", "high", "xhigh", "max"]},
+      "no_forced_tool_choice": true,
+      "thinking_prefix_bound": true
+    }
+  },
+  {
+    "api": "anthropic.messages",
+    "model": "*claude-haiku-5-5*",
+    "capabilities": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "reasoning": {"modes": ["adaptive"], "default_on": true, "efforts": ["low", "medium", "high", "xhigh", "max"]},
+      "thinking_prefix_bound": true
+    }
+  }
+]

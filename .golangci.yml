@@ -2,6 +2,9 @@ version: "2"
 linters:
   enable:
     - depguard
+  exclusions:
+    presets:
+      - std-error-handling # 不查 fmt.Fprint* / Close 这类惯例上不处理的返回值
   settings:
     depguard:
       rules:

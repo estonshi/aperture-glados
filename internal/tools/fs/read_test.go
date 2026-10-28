@@ -1,0 +1,76 @@
+package fs
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/estonshi/aperture-potatos/kernel"
+	"github.com/estonshi/aperture-potatos/message"
+)
+
+func runRead(t *testing.T, ws *Workspace, in string) (string, bool) {
+	t.Helper()
+	res, err := Read(ws).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return (message.Message{Content: res.Content}).Text(), res.IsError
+}
+
+func TestRead(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt", "one\ntwo\r\nthree\nfour")
+	write("empty.txt", "")
+	write("bin", "x\x00y")
+	write("long.txt", strings.Repeat("x", maxLineChars+5)+"\n")
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := NewWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name, in, want string
+		isErr          bool
+	}{
+		{"whole file", `{"file_path":"a.txt"}`, "     1\tone\n     2\ttwo\n     3\tthree\n     4\tfour\n", false},
+		{"absolute path", `{"file_path":"` + filepath.Join(dir, "a.txt") + `"}`, "     1\tone\n", false},
+		{"offset and limit", `{"file_path":"a.txt","offset":2,"limit":2}`, "     2\ttwo\n     3\tthree\n(more lines follow; continue with offset 4)\n", false},
+		{"last lines", `{"file_path":"a.txt","offset":3,"limit":5}`, "     3\tthree\n     4\tfour\n", false},
+		{"past the end", `{"file_path":"a.txt","offset":9}`, "(the file has 4 lines; offset 9 is past the end)", false},
+		{"empty", `{"file_path":"empty.txt"}`, "(the file is empty)", false},
+		{"long line", `{"file_path":"long.txt"}`, "…\n", false},
+		{"missing", `{"file_path":"nope.txt"}`, "File does not exist", true},
+		{"directory", `{"file_path":"sub"}`, "is a directory", true},
+		{"binary", `{"file_path":"bin"}`, "binary", true},
+		{"dotdot", `{"file_path":"../x"}`, "outside the working directory", true},
+		{"absolute outside", `{"file_path":"` + filepath.Join(outside, "secret") + `"}`, "outside the working directory", true},
+		{"symlink out", `{"file_path":"link"}`, "Cannot open", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, isErr := runRead(t, ws, c.in)
+			if isErr != c.isErr || !strings.Contains(got, c.want) {
+				t.Errorf("got (%q, error=%v), want it to contain %q with error=%v", got, isErr, c.want, c.isErr)
+			}
+		})
+	}
+}
