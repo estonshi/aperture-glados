@@ -74,6 +74,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 		return one(kname, nil), nil
 	case kname == "Bash":
 		re, err := bashPattern(content)
+		exact := !strings.Contains(content, "*")
 		if err != nil {
 			return nil, fmt.Errorf("rule %q: %w", s, err)
 		}
@@ -83,9 +84,9 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 				return strict
 			}
 			if strict {
-				return bashDenies(re, cmd)
+				return bashDenies(re, exact, cmd)
 			}
-			return bashAllows(re, cmd)
+			return bashAllows(re, exact, cmd)
 		}), nil
 	case kname == "WebFetch":
 		domain, ok := strings.CutPrefix(content, "domain:")

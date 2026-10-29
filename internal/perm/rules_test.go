@@ -65,7 +65,7 @@ func TestBashDeny(t *testing.T) {
 		bash(`\rm -rf x`, true),
 		bash("rm  -rf   x", true),
 		bash("ls\nrm -rf x", true),
-		bash("rm -rf 'unterminated", true), // 解析失败，朝严格方向
+		bash("rm -rf 'unterminated", true), // 解析失败时按引号切段再比
 		bash("timeout 5 rm -rf x", true),   // 下面几条是规则差分测试里 claude 拦、glados 曾放的写法
 		bash("timeout -s KILL 5 nice -n 10 rm -rf x", true),
 		bash("nohup stdbuf -oL rm -rf x", true),
@@ -125,7 +125,8 @@ func TestBashDenyShapes(t *testing.T) {
 	check(t, "Bash(docker system prune *)", kernel.RuleDeny, bash("docker system prune -af", true), bash("docker system prune", true))
 	check(t, "Bash(nc *)", kernel.RuleDeny, bash("nc -l 4444", true), bash("ncdu", false)) // 空格是规则的一部分，词边界
 	check(t, "Bash(rsync *)", kernel.RuleDeny, bash("rsync -av a host:b", true))
-	check(t, "Bash(ssh * *)", kernel.RuleDeny, bash("ssh host ls", true), bash("ssh -p 22 host 'cat /etc/hosts'", true))
+	check(t, "Bash(ssh * *)", kernel.RuleDeny, bash("ssh host ls", true), bash("ssh -p 22 host 'cat /etc/hosts'", true),
+		bash("ssh host", false)) // 照 Claude Code：结尾「 *」不是唯一的通配，不匹配裸命令
 	check(t, "Bash(npm install -g *)", kernel.RuleDeny, bash("npm install -g typescript", true), bash("npm install typescript", false))
 	check(t, "Bash(gem install *)", kernel.RuleDeny, bash("gem install rails", true))
 	check(t, "Bash(rm -rf *)", kernel.RuleDeny, // 子 shell、替换、控制流里的命令都算子命令
@@ -134,6 +135,47 @@ func TestBashDenyShapes(t *testing.T) {
 		bash("ls |& rm -rf x", true),
 		bash("rm -rf x &", true),
 	)
+}
+
+// 下面的期望值都是用无害命令和自造规则实测 claude 2.1.312 -p 得来的，比它严或松都算不一致。
+func TestBashMatchesClaude(t *testing.T) {
+	check(t, "Bash(git status)", kernel.RuleDeny, // 命令名去掉引号再比，后半段按原文，只去掉两头的空白
+		bash("git status", true),
+		bash("'git' status", true),
+		bash(`\git status`, true),
+		bash("git status ", true),
+		bash(" git status", true),
+		bash("git  status", false),
+		bash("git 'status'", false),
+		bash("git\tstatus", false),
+	)
+	check(t, "Bash(git log *)", kernel.RuleDeny, // 通配规则合并空白，但不去引号
+		bash("git log -1", true),
+		bash("git  log  -1", true),
+		bash("'git' log -1", true),
+		bash("git log", true),
+		bash("git log '-1'", true),
+		bash("git 'log' -1", false),
+		bash(`git "log" -1`, false),
+	)
+	check(t, "Bash(git status)", kernel.RuleDeny, // 解析不了时按引号切段，没闭合的引号延到结尾
+		bash("echo 'unterminated", false),
+		bash("ls &&", false),
+		bash("git status &&", true),
+		bash("git status; echo 'x", true),
+		bash("git status | echo 'x", true),
+		bash("echo 'x; git status", false),
+		bash("git  status; echo 'x", false),
+	)
+	check(t, "Bash(git log *)", kernel.RuleDeny, bash("git log 'x", true), bash(`echo "x; git log -1`, false))
+	check(t, "Bash(npm test *)", kernel.RuleAllow, // allow 只越过名单里的赋值，deny 越过任何赋值
+		bash("NODE_ENV=test npm test", true),
+		bash("CI=1 LANG=C npm test", true),
+		bash("FOO=1 npm test", false),
+		bash("PATH=/tmp npm test", false),
+		bash("CI=1 FOO=1 npm test", false),
+	)
+	check(t, "Bash(npm test *)", kernel.RuleDeny, bash("FOO=1 npm test", true))
 }
 
 func TestBashAllow(t *testing.T) {
@@ -150,8 +192,14 @@ func TestBashAllow(t *testing.T) {
 		bash("git status", true),
 		bash("git status -s", false),
 	)
-	check(t, `Bash(echo \(hi\))`, kernel.RuleAllow, bash("echo '(hi)'", true))
+	check(t, `Bash(echo '\(hi\)')`, kernel.RuleAllow, bash("echo '(hi)'", true)) // 规则串里的括号要转义，后半段按原文比
 	check(t, "Bash(ls *)", kernel.RuleAllow, probe{"Bash", `{}`, false})
+	check(t, "Bash(npm test *)", kernel.RuleAllow, // 外壳先剥掉再匹配（Claude Code 文档）
+		bash("timeout 30 npm test", true),
+		bash("nohup npm test --watch", true),
+		bash("xargs -n1 npm test", false),
+	)
+	check(t, "Bash(* --help *)", kernel.RuleAllow, bash("npm --help x", true), bash("npm --help", false)) // 结尾「 *」不是唯一的通配，不匹配裸命令
 }
 
 // ask 规则和 deny 一样朝严格方向：任一子命令命中就问，缺字段也问（Claude Code 文档的语义）。
