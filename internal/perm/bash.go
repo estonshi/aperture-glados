@@ -1,6 +1,7 @@
 package perm
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -111,18 +112,67 @@ func bashPattern(content string) (*regexp.Regexp, error) {
 	return regexp.Compile(`(?s)^` + strings.Join(pieces, `.*`) + tail + `$`)
 }
 
-// bashDenies：整串、任一管道或任一简单命令命中就算；解析失败也算，宁可多拦。
+// bashDenies：整串、任一管道或任一简单命令命中就算，简单命令剥掉外壳后再比一次；解析失败也算，宁可多拦。
 func bashDenies(re *regexp.Regexp, cmd string) bool {
 	p := splitCommand(cmd)
 	if !p.ok || re.MatchString(p.whole) {
 		return true
 	}
-	for _, s := range append(p.pipelines, p.simple...) {
+	for _, s := range p.pipelines {
 		if re.MatchString(s) {
 			return true
 		}
 	}
+	for _, s := range p.simple {
+		if re.MatchString(s) || re.MatchString(strings.Join(stripWrappers(strings.Fields(s)), " ")) {
+			return true
+		}
+	}
 	return false
+}
+
+// stripWrappers 照 Claude Code 剥掉只改变运行方式的外壳（timeout 30 rm 当 rm 看），命令名写成路径的换成文件名（实测 claude 2.1.312 的 deny 规则也拦 /usr/bin/rm）。
+func stripWrappers(words []string) []string {
+	words = slices.Clone(words)
+	for len(words) > 0 {
+		words[0] = path.Base(words[0])
+		next := 1
+		switch words[0] {
+		case "timeout":
+			next = skipOptions(words, "-s", "-k", "--signal", "--kill-after") + 1 // 选项后面还有一个时长
+		case "nice":
+			next = skipOptions(words, "-n", "--adjustment")
+		case "stdbuf":
+			next = skipOptions(words, "-i", "-o", "-e", "--input", "--output", "--error")
+		case "time", "nohup", "builtin", "noglob":
+			next = skipOptions(words)
+		case "command":
+			if len(words) > 1 && (words[1] == "-v" || words[1] == "-V") {
+				return words // 查命令在哪，不运行它
+			}
+			next = skipOptions(words)
+		case "xargs":
+			if len(words) > 1 && strings.HasPrefix(words[1], "-") {
+				return words // 带选项的 xargs 照 Claude Code 不剥
+			}
+		default:
+			return words
+		}
+		words = words[min(next, len(words)):]
+	}
+	return words
+}
+
+// skipOptions 返回外壳后面第一个不是选项的位置；withArg 里的选项另带一个参数。
+func skipOptions(words []string, withArg ...string) int {
+	i := 1
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		if slices.Contains(withArg, words[i]) {
+			i++
+		}
+		i++
+	}
+	return i
 }
 
 // bashAllows：每个简单命令都命中才算，否则 ls && rm -rf x 能借 Bash(ls *) 混过去；解析失败不算。
