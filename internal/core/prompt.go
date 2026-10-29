@@ -99,3 +99,6 @@ func inGitRepo(dir string) bool {
 		dir = parent
 	}
 }
+
+// sideChatNote 加在旁路提问前面，让模型知道自己在旁路会话里（dev-docs/reminders.md 第 13 条，2026-10-30 定）。
+const sideChatNote = "<side-chat>\nThis is a side chat branched off the main session. Only read-only tools are available here, and nothing said here goes back to the main session.\n</side-chat>\n\n"

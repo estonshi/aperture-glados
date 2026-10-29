@@ -70,7 +70,7 @@ func openSession(ctx context.Context, ag *potat.Agent, o Options, pick func([]po
 		return sess, false, err
 	}
 	if o.ForkSession {
-		sess, err = ag.ResumeFork(ctx, id)
+		sess, err = ag.ResumeFork(ctx, id, "")
 	} else {
 		sess, err = ag.Resume(ctx, id)
 	}

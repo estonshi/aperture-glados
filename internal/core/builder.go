@@ -85,7 +85,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws}, nil
+	return &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p}, nil
 }
 
 // miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。

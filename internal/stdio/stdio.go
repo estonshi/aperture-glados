@@ -71,6 +71,11 @@ type Then struct {
 	Fn     func()
 }
 
+// Async 是要跑很久的请求（旁路提问）：在另一个 goroutine 里跑 Fn，跑完再回，后面的请求照常处理。
+type Async struct {
+	Fn func() (any, error)
+}
+
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
@@ -97,6 +102,16 @@ func Serve(ctx context.Context, in io.Reader, c *Conn, h Handler, done <-chan st
 			continue
 		}
 		res, err := h(ctx, req.Method, req.Params)
+		if async, ok := res.(*Async); ok {
+			id := req.ID
+			go func() {
+				res, err := async.Fn()
+				if id != nil {
+					c.reply(id, res, err)
+				}
+			}()
+			continue
+		}
 		then, _ := res.(*Then)
 		if then != nil {
 			res = then.Result

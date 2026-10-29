@@ -3,6 +3,7 @@ package potat
 import (
 	"context"
 	"iter"
+	"strings"
 	"time"
 
 	"github.com/estonshi/aperture-potatos/event"
@@ -55,8 +56,9 @@ func (a *Agent) Resume(ctx context.Context, id string) (*Session, error) {
 }
 
 // ResumeFork 把存过的会话复制成一个新会话接着用，原会话不动（--fork-session）。
-func (a *Agent) ResumeFork(ctx context.Context, id string) (*Session, error) {
-	s, err := a.ag.ResumeFork(ctx, id)
+// at 非空时只复制到这条输入之前（input id）。
+func (a *Agent) ResumeFork(ctx context.Context, id, at string) (*Session, error) {
+	s, err := a.ag.ResumeFork(ctx, id, at)
 	if err != nil {
 		return nil, err
 	}
@@ -210,4 +212,138 @@ func (s *Session) RunCancelable(ctx context.Context, text string) iter.Seq2[Even
 			}
 		}
 	}
+}
+
+// ErrUnknownInput 是回滚或分叉的截点不在当前 epoch（压缩之前的退不回去）；ErrCapability 是模型做不到的配置，比如窗口不大于输出上限。
+var (
+	ErrUnknownInput = kernel.ErrUnknownInput
+	ErrCapability   = kernel.ErrCapability
+	ErrNotMovable   = kernel.ErrNotMovable
+	ErrTaskNotFound = kernel.ErrTaskNotFound
+)
+
+// OnModeChange 在权限模式变了时回调（包括批准计划后自动离开 plan），会话开始前调用。
+func (a *Agent) OnModeChange(fn func(mode string)) {
+	a.ag.OnModeChange(func(_, mode string) { fn(mode) })
+}
+
+func (a *Agent) SetMode(sess *Session, mode string) error { return a.ag.SetMode(sess.s, mode) }
+
+func (a *Agent) Mode(sess *Session) string { return a.ag.Mode(sess.s) }
+
+// SwitchModel 换模型和思考强度，从下一轮生效。
+func (a *Agent) SwitchModel(ctx context.Context, sess *Session, model, effort string) error {
+	return a.ag.SwitchModel(ctx, sess.s, model, effort)
+}
+
+// RevertReport 是退文件动到的文件和增删行数。
+type RevertReport struct {
+	Files      []string
+	Insertions int
+	Deletions  int
+}
+
+// RevertFiles 把文件退回到 groups 里第一条消息之前，groups 是消息 uuid，按先后排。
+func (a *Agent) RevertFiles(sess *Session, groups []string, dryRun bool) (RevertReport, error) {
+	r, err := a.ag.RevertFiles(sess.ID(), groups, dryRun)
+	return RevertReport{Files: r.Files, Insertions: r.Insertions, Deletions: r.Deletions}, err
+}
+
+// SideAsk 是一次旁路提问；Model、Effort、BaseURL 有一个不空就另开一个旁路问完扔掉。
+type SideAsk struct {
+	Question string
+	Fresh    bool
+	Model    string
+	Effort   string
+	BaseURL  string
+	APIKey   string
+}
+
+// SideQuestion 带着主会话的上下文问一句，回答不进主对话。
+func (a *Agent) SideQuestion(ctx context.Context, sess *Session, q SideAsk) (string, error) {
+	return a.ag.SideQuestion(ctx, sess.s, core.SideAsk(q))
+}
+
+// ContextReport 是当前上下文的占用和按来源的拆分。
+type ContextReport struct {
+	Model     string
+	Window    int64
+	Threshold int64
+	Used      int64
+	Parts     []ContextPart
+}
+
+type ContextPart struct {
+	Kind   string
+	Name   string
+	Tokens int64
+}
+
+func (s *Session) Context() ContextReport {
+	r := s.s.Context()
+	out := ContextReport{Model: r.Model.Model, Window: r.Window, Threshold: r.Threshold, Used: r.Used}
+	for _, p := range r.Parts {
+		out.Parts = append(out.Parts, ContextPart{Kind: p.Kind, Name: p.Name, Tokens: p.Tokens})
+	}
+	return out
+}
+
+// SetContextWindow 改会话的窗口，这一轮的下一次模型调用起生效；0 跟回模型的窗口。
+func (s *Session) SetContextWindow(n int) error { return s.s.SetContextWindow(n) }
+
+// Rewind 退到这条输入之前（input id），只能在当前 epoch 内。
+func (s *Session) Rewind(ctx context.Context, inputID string) error {
+	_, err := s.s.Rewind(ctx, inputID)
+	return err
+}
+
+// BackgroundCall 把前台正在跑的工具调用转到后台。
+func (s *Session) BackgroundCall(ctx context.Context, callID string) error {
+	_, err := s.s.BackgroundCall(ctx, callID)
+	return err
+}
+
+// TaskInfo 是一个后台任务现在的样子；Foreground 是还有前台调用在等它（可转后台的工具每次调用都是这样的任务）。
+type TaskInfo struct {
+	ID         string
+	Kind       string
+	Title      string
+	CallID     string
+	Status     string
+	Foreground bool
+}
+
+// Tasks 读最近发布的任务状态，不等会话，事件回调里也能调。
+func (s *Session) Tasks() []TaskInfo {
+	var out []TaskInfo
+	for _, t := range s.s.Tasks().List() {
+		out = append(out, TaskInfo{ID: t.ID, Kind: t.Kind, Title: t.Title, CallID: t.CallID, Status: string(t.Status), Foreground: t.Foreground})
+	}
+	return out
+}
+
+func (s *Session) StopTask(ctx context.Context, id string) error {
+	return s.s.Tasks().Stop(ctx, id, "stopped by the user")
+}
+
+// TaskOutput 是后台任务目前的输出：还在跑的给进度文字，跑完的给结果。
+func (s *Session) TaskOutput(ctx context.Context, id string) (string, error) {
+	info, err := s.s.Tasks().Inspect(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if r := info.Result; r != nil {
+		var b strings.Builder
+		for _, blk := range fromContent(r.Content) {
+			b.WriteString(blk.Text)
+		}
+		if b.Len() > 0 {
+			return b.String(), nil
+		}
+		return r.Summary, nil
+	}
+	if info.Error != "" {
+		return info.Error, nil
+	}
+	return info.Progress.Text, nil
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/estonshi/aperture-potatos/kernel"
+	"github.com/estonshi/aperture-potatos/provider"
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/perm"
@@ -18,7 +19,8 @@ type Agent struct {
 	*kernel.Agent
 	cfg *config.Config
 	*permissions
-	ws *fs.Workspace // 恢复会话时要从历史里补回读过的文件
+	ws   *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
+	prov provider.Provider // 换模型、旁路提问换档时沿用
 }
 
 type permissions struct {
@@ -154,6 +156,14 @@ func (a *Agent) attach(ctx context.Context, sess *kernel.Session) (*kernel.Sessi
 	}
 	return sess, nil
 }
+
+// OnModeChange 在权限模式变了时回调，会话开始前调用。
+func (a *Agent) OnModeChange(fn func(sessionID, mode string)) {
+	a.modes.OnChange = func(id string, m perm.Mode) { fn(id, string(m)) }
+}
+
+// Mode 是会话当前的权限模式。
+func (a *Agent) Mode(sess *kernel.Session) string { return string(a.modes.Get(sess.Info().SessionID)) }
 
 // SetMode 是会话中途切换权限模式（App 的 setPermissionMode）。
 func (a *Agent) SetMode(sess *kernel.Session, mode string) error {

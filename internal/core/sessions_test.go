@@ -59,7 +59,7 @@ func TestSessionsAndFork(t *testing.T) {
 	if err := sess.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	fork, err := ag.ResumeFork(ctx, id)
+	fork, err := ag.ResumeFork(ctx, id, "")
 	if err != nil {
 		t.Fatal(err)
 	}

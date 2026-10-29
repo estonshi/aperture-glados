@@ -100,7 +100,8 @@ func (a *Agent) Resume(ctx context.Context, id string) (*kernel.Session, error) 
 
 // ResumeFork 把存过的会话复制成一个新会话（--fork-session），标签、「始终允许」和读过的文件也跟过去，原会话不动。
 // 原会话不装权限就复制：fork 会继承会话级规则，继承来的模式规则以后切模式时撤不掉。
-func (a *Agent) ResumeFork(ctx context.Context, id string) (sess *kernel.Session, err error) {
+// at 非空时只复制到这条输入之前（input id）。
+func (a *Agent) ResumeFork(ctx context.Context, id, at string) (sess *kernel.Session, err error) {
 	src, err := a.Agent.Resume(ctx, id, SessionOptions(a.cfg)...)
 	if err != nil {
 		return nil, err
@@ -110,7 +111,11 @@ func (a *Agent) ResumeFork(ctx context.Context, id string) (sess *kernel.Session
 			err = cerr
 		}
 	}()
-	sess, err = src.Fork(ctx)
+	var opts []kernel.ForkOption
+	if at != "" {
+		opts = append(opts, kernel.ForkAt(at))
+	}
+	sess, err = src.Fork(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}

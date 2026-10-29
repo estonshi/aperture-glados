@@ -1,0 +1,198 @@
+package glados
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/estonshi/aperture-glados/internal/fakemodel"
+)
+
+func testOpen(work, confDir, url string, extra map[string]any) map[string]any {
+	p := map[string]any{"cwd": work, "configDir": confDir, "provider": map[string]any{"baseUrl": url, "model": "claude-opus-5-5", "effort": "high"}}
+	for k, v := range extra {
+		p[k] = v
+	}
+	return p
+}
+
+// turn 发一条消息，等这一轮的 done。
+func (h *host) turn(id, text string) map[string]any {
+	h.t.Helper()
+	if _, e := h.call("session/send", map[string]any{"messageId": id, "text": text}); e != nil {
+		h.t.Fatalf("send %s: %v", id, e)
+	}
+	return h.waitEvent("done")
+}
+
+func TestSessionControls(t *testing.T) {
+	model := &fakemodel.Model{Replies: []fakemodel.Reply{
+		{Tool: "Read", In: `{"file_path":"a.txt"}`},
+		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
+		{Text: "done one"},
+		{Tool: "Write", In: `{"file_path":"b.txt","content":"new\n"}`},
+		{Text: "done two"},
+		{Text: "done three"},
+		{Text: "forked reply"},
+	}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	a, b := filepath.Join(work, "a.txt"), filepath.Join(work, "b.txt")
+	if err := os.WriteFile(a, []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"ANTHROPIC_API_KEY": "test"}
+	h := startHost(t, env)
+	res, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"permissionMode": "acceptEdits"}))
+	if e != nil {
+		t.Fatal(e)
+	}
+	sid := res["sessionId"].(string)
+	if ev := h.waitEvent("config_options"); ev["mode"] != "acceptEdits" || ev["effort"] != "high" || len(ev["modes"].([]any)) != 5 {
+		t.Errorf("config_options at open %v", ev)
+	}
+
+	// 改模式：结果由 config_options 报回来；auto 不认。
+	if _, e := h.call("session/setPermissionMode", map[string]any{"mode": "plan"}); e != nil {
+		t.Fatal(e)
+	}
+	if ev := h.waitEvent("config_options"); ev["mode"] != "plan" {
+		t.Errorf("mode change %v", ev)
+	}
+	if _, e := h.call("session/setPermissionMode", map[string]any{"mode": "auto"}); e == nil || e["code"] != -32602.0 {
+		t.Errorf("auto: %v", e)
+	}
+	h.call("session/setPermissionMode", map[string]any{"mode": "acceptEdits"})
+	h.waitEvent("config_options")
+
+	// 改配置。
+	if res, e := h.call("session/setConfig", map[string]any{"kind": "effort", "value": "low"}); e != nil || res["applied"] != "next_turn" {
+		t.Errorf("effort: %v %v", res, e)
+	}
+	if ev := h.waitEvent("config_options"); ev["effort"] != "low" {
+		t.Errorf("effort event %v", ev)
+	}
+	if res, e := h.call("session/setConfig", map[string]any{"kind": "window", "value": "300000"}); e != nil || res["applied"] != "next_call" {
+		t.Errorf("window: %v %v", res, e)
+	}
+	if _, e := h.call("session/setConfig", map[string]any{"kind": "window", "value": "lots"}); e == nil {
+		t.Error("a window that is not a number should fail")
+	}
+
+	h.turn("u1", "change hello to world")
+	h.turn("u2", "create b.txt")
+	if got, _ := os.ReadFile(b); string(got) != "new\n" {
+		t.Fatalf("b.txt is %q", got)
+	}
+
+	if res, e := h.call("session/contextUsage", map[string]any{}); e != nil || res["max"] != 300000.0 || res["used"].(float64) <= 0 {
+		t.Errorf("contextUsage %v %v", res, e)
+	}
+	if res, e := h.call("session/info", map[string]any{}); e != nil || len(res["context"].(map[string]any)["categories"].([]any)) == 0 {
+		t.Errorf("info %v %v", res, e)
+	}
+	h.call("session/send", map[string]any{"messageId": "c1", "text": "/context"})
+	if ev := h.waitEvent("card"); ev["card"].(map[string]any)["kind"] != "context" {
+		t.Errorf("card %v", ev)
+	}
+	h.waitEvent("done")
+
+	// 回滚：先预演，文件不动；再真退到 u2 之前，b.txt 消失，对话里没有它了。
+	res, e = h.call("session/rewind", map[string]any{"at": map[string]any{"before": "u1"}, "dryRun": true})
+	if e != nil || res["ok"] != true || len(res["files"].([]any)) != 2 {
+		t.Errorf("dry run %v %v", res, e)
+	}
+	if got, _ := os.ReadFile(a); string(got) != "world\n" {
+		t.Errorf("a dry run changed a.txt: %q", got)
+	}
+	res, e = h.call("session/rewind", map[string]any{"at": map[string]any{"before": "u2"}})
+	if e != nil || res["ok"] != true {
+		t.Fatalf("rewind %v %v", res, e)
+	}
+	if _, err := os.Stat(b); !os.IsNotExist(err) {
+		t.Errorf("b.txt should be gone: %v", err)
+	}
+	if got, _ := os.ReadFile(a); string(got) != "world\n" {
+		t.Errorf("a.txt is %q; only u2 was rewound", got)
+	}
+	if res, _ := h.call("session/rewind", map[string]any{"at": map[string]any{"before": "u2"}}); res["ok"] != false {
+		t.Errorf("rewinding past a dropped message: %v", res)
+	}
+	if res, _ := h.call("session/rewind", map[string]any{"at": map[string]any{"upTo": nil}}); res["ok"] != false {
+		t.Errorf("upTo: %v", res)
+	}
+	h.turn("u3", "anything else?")
+	if req := model.LastRequest(); strings.Contains(req, "done two") || !strings.Contains(req, "done one") {
+		t.Errorf("after the rewind the model still sees u2's turn, or lost u1's: %s", req)
+	}
+
+	// 后台任务：没有这个调用、这个任务。
+	if res, _ := h.call("session/toBackground", map[string]any{"toolCallId": "nope"}); res["backgrounded"] != false {
+		t.Errorf("toBackground %v", res)
+	}
+	if _, e := h.call("session/stopTask", map[string]any{"taskId": "nope"}); e == nil || e["code"] != -32602.0 {
+		t.Errorf("stopTask %v", e)
+	}
+	if _, e := h.call("session/taskOutput", map[string]any{"taskId": "nope"}); e == nil {
+		t.Error("taskOutput of an unknown task should fail")
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+
+	// 分叉到 u3 之前：新会话里有 u1 的那一轮，没有 u3。
+	h2 := startHost(t, env)
+	res, e = h2.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"fork": map[string]any{"sessionId": sid, "before": "u3"}}))
+	if e != nil || res["sessionId"] == sid {
+		t.Fatalf("fork %v %v", res, e)
+	}
+	h2.turn("f1", "go on")
+	if req := model.LastRequest(); strings.Contains(req, "anything else?") || !strings.Contains(req, "done one") {
+		t.Errorf("the fork should hold u1's turn and not u3: %s", req)
+	}
+	if res, _ := h2.call("session/rewind", map[string]any{"at": map[string]any{"before": "u3"}}); res["ok"] != false {
+		t.Errorf("u3 is not in the fork: %v", res)
+	}
+	h2.call("session/close", map[string]any{})
+	<-h2.done
+}
+
+func TestSideQuestion(t *testing.T) {
+	model := &fakemodel.Model{Replies: []fakemodel.Reply{{Text: "main answer"}, {Text: "side answer"}, {Text: "main again"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"rawEvents": true}})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "first question")
+	if h.raw == 0 {
+		t.Error("rawEvents was asked for but no potatos/event came")
+	}
+	res, e := h.call("session/sideQuestion", map[string]any{"question": "quick one?"})
+	if e != nil || res["ok"] != true || res["text"] != "side answer" {
+		t.Fatalf("sideQuestion %v %v", res, e)
+	}
+	req := model.LastRequest()
+	if !strings.Contains(req, "This is a side chat branched off the main session") || !strings.Contains(req, "main answer") {
+		t.Errorf("the side chat should carry the note and the main context: %s", req)
+	}
+	h.turn("u2", "back to work")
+	if req := model.LastRequest(); strings.Contains(req, "side answer") || strings.Contains(req, "quick one?") {
+		t.Errorf("the side exchange leaked into the main conversation: %s", req)
+	}
+	for _, ev := range h.events {
+		if ev["type"] == "text_delta" && strings.Contains(ev["text"].(string), "side") {
+			t.Errorf("the side answer was streamed as main text: %v", ev)
+		}
+	}
+	if _, e := h.call("session/cancelSideQuestion", map[string]any{}); e != nil {
+		t.Errorf("cancel with nothing running: %v", e)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}

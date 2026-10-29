@@ -2,6 +2,7 @@ package glados
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -17,17 +18,33 @@ type pump struct {
 	streamed map[string]bool // 消息 id → 发过 text_delta，没发过的在 message.completed 补整段
 	plans    map[string]bool // TodoWrite 的调用只发 plan，它的结果不出工具卡
 	ctx      potat.ContextInfo
-	running  bool // 一轮正在跑：这时候跑完的命令不能发 done，不然 App 以为这一轮结束了
+	running  bool   // 一轮正在跑：这时候跑完的命令不能发 done，不然 App 以为这一轮结束了
+	retrying bool   // 发过重试的状态行，下一条消息开始时清掉
+	compact  string // 正在压缩时那张卡的 id
+	compacts int    // 压缩卡的序号
+
+	listTasks func() []potat.TaskInfo
+	tasksMu   sync.Mutex
+	lastTasks string          // 上次发的任务列表，没变就不再发
+	listed    map[string]bool // 列过的后台任务；前台调用的任务结束不发 task_done
 
 	mu    sync.Mutex
 	calls map[string]chan struct{} // 工具调用 id → tool_call 发出去后关闭，审批要排在它后面
 }
 
-func newPump(s *server, uuids *uuidMap) *pump {
-	return &pump{s: s, uuids: uuids, streamed: map[string]bool{}, plans: map[string]bool{}, calls: map[string]chan struct{}{}}
+func newPump(s *server, uuids *uuidMap, listTasks func() []potat.TaskInfo) *pump {
+	return &pump{s: s, uuids: uuids, listTasks: listTasks, streamed: map[string]bool{}, plans: map[string]bool{}, calls: map[string]chan struct{}{}, listed: map[string]bool{}}
 }
 
 func (p *pump) handle(ev potat.Event) {
+	p.s.mu.Lock()
+	raw := p.s.raw
+	p.s.mu.Unlock()
+	if raw {
+		if b, err := ev.Native(); err == nil {
+			_ = p.s.conn.Notify("potatos/event", json.RawMessage(b))
+		}
+	}
 	var parent string
 	if n := len(ev.Path); n > 0 {
 		parent = ev.Path[n-1].CallID // 子 agent 只要工具卡，挂在派它的那次调用下
@@ -46,7 +63,55 @@ func (p *pump) handle(ev potat.Event) {
 	switch d := ev.Data.(type) {
 	case *potat.TurnStarted:
 		p.running = true
+		if d.Trigger == "task" || d.Trigger == "reminder" {
+			p.s.emit(map[string]any{"type": "auto_turn", "text": "后台任务有结果了，agent 接着处理"}) // 和 App 现在的说法一样
+		}
 		p.read(d.InputIDs)
+	case *potat.MessageStarted:
+		if p.retrying {
+			p.retrying = false
+			p.s.emit(map[string]any{"type": "status", "text": ""})
+		}
+	case *potat.ModelRetry:
+		p.retrying = true
+		p.s.emit(map[string]any{"type": "status", "text": retryNote(d)})
+	case *potat.CompactionStarted:
+		p.openCompact()
+	case *potat.Compacted:
+		how := "手动"
+		if d.Trigger != "manual" {
+			how = "自动"
+		}
+		p.s.emit(map[string]any{"type": "tool_result", "id": p.openCompact(), "status": "completed", "content": fmt.Sprintf("%s压缩：%d → %d tokens", how, d.PreTokens, d.PostTokens)})
+		p.compact = ""
+	case *potat.CompactionFailed:
+		msg := "压缩失败：" + d.Error
+		if d.Canceled {
+			msg = "压缩已取消"
+		}
+		p.s.emit(map[string]any{"type": "tool_result", "id": p.openCompact(), "status": "failed", "content": msg, "isError": true})
+		p.compact = ""
+	case *potat.TasksSnapshot:
+		p.tasks()
+	case *potat.TaskFinished:
+		p.tasksMu.Lock()
+		listed := p.listed[d.TaskID]
+		p.tasksMu.Unlock()
+		if !listed {
+			return
+		}
+		status := "failed"
+		switch d.Status {
+		case "succeeded":
+			status = "completed"
+		case "canceled":
+			status = "stopped"
+		}
+		ev := map[string]any{"type": "task_done", "id": d.TaskID, "status": status}
+		if d.Summary != "" {
+			ev["summary"] = d.Summary
+		}
+		p.s.emit(ev)
 	case *potat.InputInjected:
 		p.read(d.InputIDs)
 	case *potat.MessageDelta:
@@ -157,12 +222,14 @@ func (p *pump) waitCall(id string, timeout time.Duration) {
 	}
 }
 
-// command 把空闲时跑的斜杠命令当成一轮回复，App 照样等 done 收尾；轮中跑的只给结果。
+// command 把空闲时跑的斜杠命令当成一轮回复，App 照样等 done 收尾；轮中跑的只给结果。/context、/usage 画成卡片。
 func (p *pump) command(d *potat.CommandCompleted) {
 	stop := "end_turn"
 	if d.Error != "" {
 		stop = "error"
 		p.s.emit(map[string]any{"type": "error", "message": d.Error})
+	} else if card := commandCard(d.Name, d.Data); card != nil {
+		p.s.emit(map[string]any{"type": "card", "card": card})
 	} else if d.Text != "" {
 		p.s.emit(map[string]any{"type": "text_delta", "text": d.Text})
 	}
@@ -287,4 +354,56 @@ func toolTitle(name string, input json.RawMessage) string {
 		return name + ": " + s
 	}
 	return name
+}
+
+// openCompact 开一张「压缩上下文」的卡，照 App 现在的做法：不然自动压缩看不见，上下文莫名其妙变小。
+func (p *pump) openCompact() string {
+	if p.compact == "" {
+		p.compacts++
+		p.compact = fmt.Sprintf("compact-%d", p.compacts)
+		p.s.emit(map[string]any{"type": "tool_call", "id": p.compact, "name": "compact", "kind": "think", "title": "压缩上下文", "status": "in_progress"})
+	}
+	return p.compact
+}
+
+// tasks 发活着的后台任务全集，整套替换（App 当电平信号用）；还有前台调用等着的不算，可转后台的工具每次调用都是这样的任务。
+// 转后台时内核不发快照事件，所以 toBackground 成功后也调它，两个 goroutine 都会进来。
+func (p *pump) tasks() {
+	p.tasksMu.Lock()
+	defer p.tasksMu.Unlock()
+	list := []map[string]any{}
+	for _, t := range p.listTasks() {
+		if t.Foreground || t.Status != "pending" && t.Status != "running" && t.Status != "waiting_input" {
+			continue
+		}
+		p.listed[t.ID] = true
+		item := map[string]any{"id": t.ID, "kind": t.Kind, "title": t.Title}
+		if t.CallID != "" {
+			item["callId"] = t.CallID
+			if t.Kind == "subagent" {
+				item["agentCallId"] = t.CallID // 后台子 agent：任务详情据此改成看它的工具卡
+			}
+		}
+		list = append(list, item)
+	}
+	b, _ := json.Marshal(list)
+	if string(b) == p.lastTasks {
+		return
+	}
+	p.lastTasks = string(b)
+	p.s.emit(map[string]any{"type": "tasks", "tasks": list})
+}
+
+// retryCause 照 App 的 retryNote：重试时状态行上的一句。
+var retryCause = map[string]string{"rate_limited": "限流或额度不足", "transient": "服务出错", "quota": "计费出错", "auth": "鉴权失败"}
+
+func retryNote(d *potat.ModelRetry) string {
+	why, ok := retryCause[d.ErrorClass]
+	if !ok {
+		why = "报错"
+	}
+	if d.Status != 0 {
+		why += fmt.Sprintf("（%d）", d.Status)
+	}
+	return fmt.Sprintf("模型提供商%s，%d 秒后第 %d 次重试", why, max(1, (d.DelayMs+500)/1000), d.Attempt)
 }

@@ -43,13 +43,17 @@ type server struct {
 	done  chan struct{}
 	asker *asker
 
-	mu     sync.Mutex
-	ag     *potat.Agent
-	sess   *potat.Session
-	stop   func()
-	pump   *pump
-	uuids  *uuidMap
-	closed bool
+	mu         sync.Mutex
+	raw        bool // initialize 要了 rawEvents：另发 potatos/event
+	ag         *potat.Agent
+	sess       *potat.Session
+	stop       func()
+	pump       *pump
+	uuids      *uuidMap
+	model      string // 当前的模型和思考强度，setConfig 只改其中一样时另一样照旧
+	effort     string
+	sideCancel context.CancelFunc
+	closed     bool
 }
 
 func (s *server) emit(ev map[string]any) { _ = s.conn.Notify("event", ev) }
@@ -81,6 +85,26 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 	case "session/cancel":
 		sess.Interrupt()
 		return struct{}{}, nil
+	case "session/setPermissionMode":
+		return s.setPermissionMode(sess, params)
+	case "session/setConfig":
+		return s.setConfig(ctx, sess, params)
+	case "session/contextUsage":
+		return s.contextUsage(sess)
+	case "session/info":
+		return s.info(sess)
+	case "session/rewind":
+		return s.rewind(ctx, sess, params)
+	case "session/toBackground":
+		return s.toBackground(ctx, sess, params)
+	case "session/stopTask":
+		return s.stopTask(ctx, sess, params)
+	case "session/taskOutput":
+		return s.taskOutput(ctx, sess, params)
+	case "session/sideQuestion":
+		return s.sideQuestion(ctx, sess, params)
+	case "session/cancelSideQuestion":
+		return s.cancelSideQuestion()
 	case "session/close":
 		s.shutdown()
 		close(s.done)
@@ -111,19 +135,25 @@ func decode(params json.RawMessage, v any) error {
 func (s *server) initialize(params json.RawMessage) (any, error) {
 	var p struct {
 		ProtocolVersion int `json:"protocolVersion"`
+		Options         struct {
+			RawEvents bool `json:"rawEvents"`
+		} `json:"options"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	s.raw = p.Options.RawEvents
+	s.mu.Unlock()
 	if p.ProtocolVersion != 0 && p.ProtocolVersion != ProtocolVersion {
 		return nil, stdio.Errorf(stdio.CodeInvalidParams, "protocol version %d is not supported (want %d)", p.ProtocolVersion, ProtocolVersion)
 	}
 	return map[string]any{"protocolVersion": ProtocolVersion, "glados": s.opt.Version, "potatos": potat.PotatosVersion(), "capabilities": capabilities()}, nil
 }
 
-// capabilities 是 glados 现在做得到的；第 2 批做完回滚、后台任务再打开（dev-docs/reminders.md 第 13 条）。
+// capabilities 盖在 App 的静态能力表上。
 func capabilities() map[string]bool {
-	return map[string]bool{"interject": true, "rewind": false, "toBackground": false, "stopTasks": false}
+	return map[string]bool{"interject": true, "rewind": true, "toBackground": true, "stopTasks": true}
 }
 
 type openParams struct {
@@ -220,8 +250,8 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	if opened {
 		return nil, stdio.Errorf(stdio.CodeInvalidRequest, "a session is already open; start another process for another session")
 	}
-	if p.Resume != nil && len(p.Resume.At) > 0 || p.Fork != nil && (len(p.Fork.Before) > 0 || len(p.Fork.UpTo) > 0) {
-		return nil, stdio.Errorf(stdio.CodeUnsupported, "resuming or forking at a message is not supported yet")
+	if p.Resume != nil && len(p.Resume.At) > 0 || p.Fork != nil && len(p.Fork.UpTo) > 0 {
+		return nil, stdio.Errorf(stdio.CodeUnsupported, "GLaDOS only cuts before a user message: use fork.before") // 和 App 现在一样，GLaDOS 只认 before
 	}
 	cfg, err := p.config(s.opt)
 	if err != nil {
@@ -236,11 +266,26 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	ag.OnForever(func(rules []string) { s.emit(map[string]any{"type": "allow_rules", "rules": rules}) })
 	var sess *potat.Session
-	var from string
+	var from, before string
 	switch {
 	case p.Fork != nil:
 		from = p.Fork.SessionID
-		sess, err = ag.ResumeFork(ctx, from)
+		at := ""
+		if len(p.Fork.Before) > 0 {
+			if err := json.Unmarshal(p.Fork.Before, &before); err != nil {
+				closeAgent(ag)
+				return nil, stdio.Errorf(stdio.CodeInvalidParams, "fork.before: %v", err)
+			}
+			src, err := loadUUIDs(cfg.SessionsDir(), from, "")
+			if err == nil {
+				at, _, _ = src.find(before)
+			}
+			if at == "" {
+				closeAgent(ag)
+				return nil, stdio.Errorf(stdio.CodeInvalidParams, "no message %s in session %s", before, from)
+			}
+		}
+		sess, err = ag.ResumeFork(ctx, from, at)
 	case p.Resume != nil:
 		from = p.Resume.SessionID
 		sess, err = ag.Resume(ctx, from)
@@ -252,14 +297,23 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 		if errors.Is(err, potat.ErrSessionNotFound) {
 			return nil, stdio.Errorf(stdio.CodeInvalidParams, "no session %s", from)
 		}
+		if errors.Is(err, potat.ErrUnknownInput) {
+			return nil, stdio.Errorf(stdio.CodeUnsupported, "message %s is before the last compaction", before)
+		}
 		return nil, err
 	}
 	uuids, err := loadUUIDs(cfg.SessionsDir(), sess.ID(), from)
+	if err == nil && before != "" {
+		err = uuids.cut(before) // 分叉出来的会话里没有这条和它之后的消息
+	}
 	if err != nil {
 		closeAgent(ag)
 		return nil, err
 	}
-	pm := newPump(s, uuids)
+	ag.OnModeChange(func(mode string) { // 会话建好之后再挂：初始模式由 greet 的 config_options 报
+		s.emit(map[string]any{"type": "config_options", "models": []any{}, "efforts": []any{}, "mode": mode})
+	})
+	pm := newPump(s, uuids, sess.Tasks)
 	stop, err := sess.Subscribe(pm.handle, true) // 先订阅再回结果，宿主随后发的消息的事件才不会漏
 	if err != nil {
 		closeAgent(ag)
@@ -267,6 +321,7 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	s.mu.Lock()
 	s.ag, s.sess, s.stop, s.pump, s.uuids = ag, sess, stop, pm, uuids
+	s.model, s.effort = cfg.Model.Name, cfg.Model.Effort
 	s.mu.Unlock()
 
 	return &stdio.Then{Result: map[string]any{"sessionId": sess.ID()}, Fn: func() { s.greet(cfg, ag, sess, &p) }}, nil
@@ -288,6 +343,11 @@ func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session,
 	}
 	s.emit(map[string]any{"type": "commands", "commands": cmds})
 	s.emit(map[string]any{"type": "capabilities", "caps": capabilities()})
+	opts := map[string]any{"type": "config_options", "models": []any{}, "efforts": efforts, "modes": modes, "mode": ag.Mode(sess), "model": cfg.Model.Name}
+	if cfg.Model.Effort != "" {
+		opts["effort"] = cfg.Model.Effort
+	}
+	s.emit(opts)
 	for _, a := range ag.Announcements() {
 		s.emit(map[string]any{"type": "notice", "source": "policy", "kind": "announcement", "text": a})
 	}

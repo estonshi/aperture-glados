@@ -21,6 +21,7 @@ type host struct {
 	in     *io.PipeWriter
 	frames chan map[string]any
 	events []map[string]any
+	raw    int // potatos/event 通知的个数
 	nextID int
 	done   chan error
 }
@@ -56,6 +57,9 @@ func (h *host) next() map[string]any {
 	case f, ok := <-h.frames:
 		if !ok {
 			h.t.Fatal("stdout closed")
+		}
+		if f["method"] == "potatos/event" {
+			h.raw++
 		}
 		if f["method"] == "event" {
 			ev := f["params"].(map[string]any)

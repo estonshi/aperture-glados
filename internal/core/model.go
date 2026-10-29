@@ -54,10 +54,10 @@ func capabilityOptions() ([]kernel.Option, error) {
 	return opts, nil
 }
 
-// ModelParams 把 App 写法的思考强度换成 potatOS 的推理参数；off 是关掉推理，空串是模型默认。
+// ModelParams 把 App 写法的思考强度换成 potatOS 的推理参数；off 是关掉推理，空串和 default 是模型默认。
 func ModelParams(effort string) provider.Params {
 	switch effort {
-	case "":
+	case "", "default":
 		return provider.Params{}
 	case "off":
 		return provider.Params{Reasoning: provider.ReasoningParams{Mode: provider.ReasoningOff}}

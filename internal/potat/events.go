@@ -145,12 +145,46 @@ type UsageUpdated struct {
 	Context ContextInfo `json:"context"`
 }
 
-// CommandCompleted 是斜杠命令跑完，Text 给人看。
+// CommandCompleted 是斜杠命令跑完，Text 给人看，Data 是命令自己的结构化结果（/context、/usage 的报告）。
 type CommandCompleted struct {
-	CommandID string `json:"command_id"`
-	Name      string `json:"name"`
-	Text      string `json:"text"`
-	Error     string `json:"error,omitempty"`
+	CommandID string          `json:"command_id"`
+	Name      string          `json:"name"`
+	Text      string          `json:"text"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// ModelRetry 是调模型失败、等一会重试。
+type ModelRetry struct {
+	Attempt    int    `json:"attempt"`
+	ErrorClass string `json:"error_class"`
+	Status     int    `json:"status,omitempty"`
+	DelayMs    int64  `json:"delay_ms"`
+}
+
+type CompactionStarted struct {
+	Trigger string `json:"trigger"` // manual | auto | overflow | switch
+}
+
+type Compacted struct {
+	Trigger    string `json:"trigger"`
+	PreTokens  int64  `json:"pre_tokens"`
+	PostTokens int64  `json:"post_tokens"`
+}
+
+type CompactionFailed struct {
+	Trigger  string `json:"trigger"`
+	Error    string `json:"error"`
+	Canceled bool   `json:"canceled"`
+}
+
+// TasksSnapshot 是任务有变化；前台还是后台、起它的调用这些要用 Session.Tasks 读。
+type TasksSnapshot struct{}
+
+type TaskFinished struct {
+	TaskID  string `json:"task_id"`
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
 }
 
 // ModelAnomaly 是模型输出疑似重复，只是提示，内核不因它改变行为（dev-docs/07-cli.md §7.2）。
@@ -225,7 +259,19 @@ func fromPayload(p event.Payload) any {
 		c := d.Context
 		return &UsageUpdated{Step: fromUsage(d.StepUsage), Total: fromUsage(d.SessionTotal), Context: ContextInfo{UsedTokens: c.UsedTokens, WindowTokens: c.WindowTokens, ThresholdTokens: c.ThresholdTokens}}
 	case *event.CommandCompleted:
-		return &CommandCompleted{CommandID: d.CommandID, Name: d.Name, Text: d.Text, Error: d.Error}
+		return &CommandCompleted{CommandID: d.CommandID, Name: d.Name, Text: d.Text, Data: d.Data, Error: d.Error}
+	case *event.ModelRetry:
+		return &ModelRetry{Attempt: d.Attempt, ErrorClass: d.Error.Class, Status: d.Error.Status, DelayMs: d.DelayMs}
+	case *event.ContextCompactionStarted:
+		return &CompactionStarted{Trigger: d.Trigger}
+	case *event.ContextCompacted:
+		return &Compacted{Trigger: d.Trigger, PreTokens: d.PreTokens, PostTokens: d.PostTokens}
+	case *event.ContextCompactionFailed:
+		return &CompactionFailed{Trigger: d.Trigger, Error: d.Error, Canceled: d.Canceled}
+	case *event.TasksSnapshot:
+		return &TasksSnapshot{}
+	case *event.TaskFinished:
+		return &TaskFinished{TaskID: d.TaskID, Status: d.Status, Summary: d.Summary}
 	case *event.ModelAnomaly:
 		return &ModelAnomaly{MessageID: d.MessageID, BlockIndex: d.BlockIndex, Channel: d.Channel, Kind: d.Kind, Offset: d.Offset}
 	case *event.Error:

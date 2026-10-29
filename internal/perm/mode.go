@@ -106,8 +106,9 @@ func modeRules(m Mode, roots []string) []kernel.ApprovalRule {
 
 // Modes 记着每个根会话当前的模式和注册句柄，模式能在会话中途切换（App 的 setPermissionMode）。
 type Modes struct {
-	DisableBypass bool     // 托管策略的 disableBypassPermissionsMode（§6.7）
-	Roots         []string // 工作目录和 --add-dir 的目录，rules 模式据此判断「写工作区外」
+	DisableBypass bool                              // 托管策略的 disableBypassPermissionsMode（§6.7）
+	Roots         []string                          // 工作目录和 --add-dir 的目录，rules 模式据此判断「写工作区外」
+	OnChange      func(sessionID string, mode Mode) // 模式变了（包括批准计划后自动离开 plan），前端据此更新显示
 
 	mu    sync.Mutex
 	state map[string]*modeState
@@ -154,6 +155,9 @@ func (m *Modes) Set(sess *kernel.Session, mode Mode) error {
 		st.beforePlan = st.mode
 	}
 	st.mode, st.regs = mode, regs
+	if m.OnChange != nil {
+		m.OnChange(id, mode)
+	}
 	return nil
 }
 
