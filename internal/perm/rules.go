@@ -37,7 +37,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 		return nil, err
 	}
 	kname := compat.KernelName(name)
-	deny := action == kernel.RuleDeny
+	strict := action != kernel.RuleAllow // ask 和 deny 一样：任一子命令命中就算，缺字段、解析失败也算（Claude Code 文档的语义）
 	one := func(tool string, match func(kernel.ToolCallView) bool) []kernel.ApprovalRule {
 		return []kernel.ApprovalRule{{ID: id, Tool: tool, Action: action, Match: match}}
 	}
@@ -45,7 +45,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 	if fields, ok := pathFields[kname]; ok {
 		var pattern string
 		if content != "" {
-			if pattern, err = pathPattern(content, base); err != nil {
+			if pattern, err = pathPattern(content, base, strict); err != nil {
 				return nil, fmt.Errorf("rule %q: %w", s, err)
 			}
 		}
@@ -56,7 +56,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 				r.ID = id + "#" + f.tool
 			}
 			if pattern != "" {
-				r.Match = pathMatch(pattern, f.field, base.Cwd, deny)
+				r.Match = pathMatch(pattern, f.field, base.Cwd, strict)
 			}
 			out = append(out, r)
 		}
@@ -76,9 +76,9 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 		return one("Bash", func(v kernel.ToolCallView) bool {
 			cmd, ok := field(v, "command")
 			if !ok {
-				return deny
+				return strict
 			}
-			if deny {
+			if strict {
 				return bashDenies(re, cmd)
 			}
 			return bashAllows(re, cmd)
@@ -93,7 +93,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 			raw, ok := field(v, "url")
 			u, err := url.Parse(raw)
 			if !ok || err != nil {
-				return deny
+				return strict
 			}
 			host := strings.ToLower(u.Hostname())
 			return host == domain || strings.HasSuffix(host, "."+domain)
@@ -102,7 +102,7 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 		return one("subagent", func(v kernel.ToolCallView) bool {
 			t, ok := field(v, "agent_type")
 			if !ok {
-				return deny
+				return strict
 			}
 			return t == content
 		}), nil
@@ -135,8 +135,8 @@ func splitRule(s string) (name, content string, err error) {
 }
 
 // pathPattern 照 Claude Code 的写法展开成绝对路径的 glob：// 绝对、~/ 家目录、/ 相对 settings 文件、其余相对 cwd；
-// 和 gitignore 一样，不含 / 的模式在 cwd 下任意深度都算。
-func pathPattern(pat string, b Base) (string, error) {
+// 和 gitignore 一样，不含 / 的模式在 cwd 下任意深度都算；deny 和 ask 规则里 secrets/** 这种只有一个目录段的也是。
+func pathPattern(pat string, b Base, anyDepth bool) (string, error) {
 	pat = strings.TrimSuffix(strings.TrimSpace(pat), "/")
 	var dir, rest string
 	switch {
@@ -153,7 +153,7 @@ func pathPattern(pat string, b Base) (string, error) {
 		dir, rest = b.Cwd, pat[2:]
 	default:
 		dir, rest = b.Cwd, pat
-		if !strings.Contains(rest, "/") {
+		if dirName, ok := strings.CutSuffix(rest, "/**"); !strings.Contains(rest, "/") || (anyDepth && ok && !strings.Contains(dirName, "/")) {
 			rest = "**/" + rest
 		}
 	}
@@ -180,14 +180,14 @@ func escapeMeta(s string) string {
 }
 
 // pathMatch 按归一化后的绝对路径匹配，路径本身或它的任一上级目录命中都算（gitignore：目录命中则里面的都命中）。
-func pathMatch(pattern, fieldName, cwd string, deny bool) func(kernel.ToolCallView) bool {
+func pathMatch(pattern, fieldName, cwd string, strict bool) func(kernel.ToolCallView) bool {
 	return func(v kernel.ToolCallView) bool {
 		p, ok := field(v, fieldName)
 		switch {
 		case !ok && fieldName == "path":
 			p = cwd // Glob / Grep 不给 path 就是搜工作目录
 		case !ok:
-			return deny
+			return strict
 		}
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(cwd, p)

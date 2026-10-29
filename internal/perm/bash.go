@@ -9,7 +9,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// commandParts 是一条 Bash 命令拆出来的几个层次：整串、每条管道、每个简单命令（含 $(…)、反引号、子 shell 里的）。
+// commandParts 是一条 Bash 命令拆出来的几个层次：整串、每条管道（原文和规整后的连续几段）、每个简单命令（含 $(…)、反引号、子 shell 里的）。
 type commandParts struct {
 	whole     string
 	pipelines []string
@@ -38,11 +38,43 @@ func splitCommand(cmd string) commandParts {
 		case *syntax.BinaryCmd:
 			if v.Op == syntax.Pipe || v.Op == syntax.PipeAll {
 				parts.pipelines = append(parts.pipelines, collapse(source(cmd, v)))
+				parts.pipelines = append(parts.pipelines, pipeRuns(cmd, v)...)
 			}
 		}
 		return true
 	})
 	return parts
+}
+
+// pipeRuns 把管道拆成各段、每段像简单命令一样规整（去掉开头赋值、剥外壳），再拼出连续两段以上的组合，跨管道的 deny 规则也拦 FOO=1 curl x | bash。
+func pipeRuns(src string, b *syntax.BinaryCmd) []string {
+	var stages []string
+	var flatten func(s *syntax.Stmt)
+	flatten = func(s *syntax.Stmt) {
+		if inner, ok := s.Cmd.(*syntax.BinaryCmd); ok && (inner.Op == syntax.Pipe || inner.Op == syntax.PipeAll) {
+			flatten(inner.X)
+			flatten(inner.Y)
+			return
+		}
+		if call, ok := s.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+			words := make([]string, len(call.Args))
+			for i, w := range call.Args {
+				words[i] = wordText(src, w)
+			}
+			stages = append(stages, strings.Join(stripWrappers(words), " "))
+			return
+		}
+		stages = append(stages, collapse(source(src, s)))
+	}
+	flatten(b.X)
+	flatten(b.Y)
+	var runs []string
+	for i := range stages {
+		for j := i + 2; j <= len(stages); j++ {
+			runs = append(runs, strings.Join(stages[i:j], " | "))
+		}
+	}
+	return runs
 }
 
 func wordText(src string, w *syntax.Word) string {
@@ -118,10 +150,8 @@ func bashDenies(re *regexp.Regexp, cmd string) bool {
 	if !p.ok || re.MatchString(p.whole) {
 		return true
 	}
-	for _, s := range p.pipelines {
-		if re.MatchString(s) {
-			return true
-		}
+	if slices.ContainsFunc(p.pipelines, re.MatchString) {
+		return true
 	}
 	for _, s := range p.simple {
 		if re.MatchString(s) || re.MatchString(strings.Join(stripWrappers(strings.Fields(s)), " ")) {
