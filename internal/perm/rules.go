@@ -60,6 +60,10 @@ func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.Appr
 			}
 			out = append(out, r)
 		}
+		// allow 不扩展，否则一条 Read 放行规则会顺带放行整条 Bash 命令。
+		if pattern != "" && action != kernel.RuleAllow && (kname == "Read" || kname == "Edit") {
+			out = append(out, bashFileRule(id, kname, pattern, action, base))
+		}
 		return out, nil
 	}
 
