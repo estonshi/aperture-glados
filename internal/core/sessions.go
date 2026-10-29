@@ -88,16 +88,17 @@ func title(s string) string {
 	return s
 }
 
-// Resume 重开存过的会话，和 NewSession 一样装上权限模式和它记下的「始终允许」。
+// Resume 重开存过的会话，和 NewSession 一样装上权限模式和它记下的「始终允许」，历史里碰过的文件算读过。
 func (a *Agent) Resume(ctx context.Context, id string) (*kernel.Session, error) {
 	sess, err := a.Agent.Resume(ctx, id, SessionOptions(a.cfg)...)
 	if err != nil {
 		return nil, err
 	}
+	a.ws.RestoreReads(id, sess.Messages())
 	return a.attach(ctx, sess)
 }
 
-// ResumeFork 把存过的会话复制成一个新会话（--fork-session），标签和「始终允许」也跟过去，原会话不动。
+// ResumeFork 把存过的会话复制成一个新会话（--fork-session），标签、「始终允许」和读过的文件也跟过去，原会话不动。
 // 原会话不装权限就复制：fork 会继承会话级规则，继承来的模式规则以后切模式时撤不掉。
 func (a *Agent) ResumeFork(ctx context.Context, id string) (sess *kernel.Session, err error) {
 	src, err := a.Agent.Resume(ctx, id, SessionOptions(a.cfg)...)
@@ -123,6 +124,7 @@ func (a *Agent) ResumeFork(ctx context.Context, id string) (sess *kernel.Session
 		_ = sess.Close(ctx)
 		return nil, err
 	}
+	a.ws.RestoreReads(sess.Info().SessionID, sess.Messages())
 	return a.attach(ctx, sess)
 }
 

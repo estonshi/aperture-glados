@@ -10,6 +10,7 @@ import (
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/perm"
+	"github.com/estonshi/aperture-glados/internal/tools/fs"
 )
 
 // Agent 包着 *kernel.Agent，建会话时顺带装上权限模式和「始终允许」；漏了这一步会话就没有规则，等于全放行。
@@ -17,6 +18,7 @@ type Agent struct {
 	*kernel.Agent
 	cfg *config.Config
 	*permissions
+	ws *fs.Workspace // 恢复会话时要从历史里补回读过的文件
 }
 
 type permissions struct {

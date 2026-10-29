@@ -80,18 +80,46 @@ func openSession(ctx context.Context, ag *potat.Agent, o Options, pick func([]po
 	return sess, err == nil, err
 }
 
+// stdinWait 照实测 claude 2.1.312：管道 3 秒都没来数据就不读了，CI 里一直不关的 stdin 才不会卡住；测试里改短。
+var stdinWait = 3 * time.Second
+
 // printInput 照实测 claude 2.1.312：提示词参数在前，管道进来的内容换行接在后面。
-func printInput(prompt string, stdin io.Reader) (string, error) {
+func printInput(prompt string, stdin io.Reader, stderr io.Writer) (string, error) {
 	if f, ok := stdin.(*os.File); ok {
 		if st, err := f.Stat(); err != nil || st.Mode()&os.ModeCharDevice != 0 {
 			return prompt, nil // 终端不是管道，不等它输入
 		}
 	}
-	b, err := io.ReadAll(stdin)
-	if err != nil {
-		return "", err
+	got := make(chan error, 1)
+	var first []byte
+	go func() {
+		buf := make([]byte, 64<<10)
+		for {
+			n, err := stdin.Read(buf)
+			if n > 0 || err != nil {
+				first = buf[:n]
+				got <- err
+				return
+			}
+		}
+	}()
+	select {
+	case <-time.After(stdinWait):
+		fmt.Fprintln(stderr, "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.")
+		return prompt, nil
+	case err := <-got:
+		if err != nil && err != io.EOF {
+			return "", err
+		}
+		if err == nil {
+			rest, err := io.ReadAll(stdin)
+			if err != nil {
+				return "", err
+			}
+			first = append(first, rest...)
+		}
 	}
-	piped := strings.TrimSpace(string(b))
+	piped := strings.TrimSpace(string(first))
 	switch {
 	case piped == "":
 		return prompt, nil
@@ -102,7 +130,7 @@ func printInput(prompt string, stdin io.Reader) (string, error) {
 }
 
 func runPrint(ctx context.Context, cfg *config.Config, o Options, stdin io.Reader, stdout, stderr io.Writer) int {
-	input, err := printInput(o.Prompt, stdin)
+	input, err := printInput(o.Prompt, stdin, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
 		return 1

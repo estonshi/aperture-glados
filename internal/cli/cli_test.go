@@ -145,13 +145,12 @@ func (f *fakeTerminal) Refresh()                     {}
 func (f *fakeTerminal) SaveToHistory(s string) error { return nil }
 
 // TestReadEditExplain 是 M4 的验收：交互里读文件、改文件（审批选「本会话内总是允许」）、说明；
-// --resume 回来上下文还在，「始终允许」也还在，再改同一个目录不用再问。
+// --resume 回来上下文还在，「始终允许」和读过的文件也还在，不用重读、不用再问就能改。
 func TestReadEditExplain(t *testing.T) {
 	model := &fakeModel{replies: []modelReply{
 		{tool: "Read", in: `{"file_path":"a.txt"}`},
 		{tool: "Edit", in: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
 		{text: "I changed hello to world in a.txt."},
-		{tool: "Read", in: `{"file_path":"a.txt"}`}, // 读没读过只记在内存里，恢复后要再读一次
 		{tool: "Edit", in: `{"file_path":"a.txt","old_string":"world","new_string":"again"}`},
 		{text: "Done again."},
 	}}
@@ -271,11 +270,21 @@ func TestPrintTurn(t *testing.T) {
 }
 
 func TestPrintInput(t *testing.T) {
-	got, err := printInput("explain", strings.NewReader("log line\n"))
+	var errOut bytes.Buffer
+	got, err := printInput("explain", strings.NewReader("log line\n"), &errOut)
 	if err != nil || got != "explain\nlog line" {
 		t.Errorf("%q %v", got, err)
 	}
-	if got, _ := printInput("", strings.NewReader("only stdin")); got != "only stdin" {
+	if got, _ := printInput("", strings.NewReader("only stdin"), &errOut); got != "only stdin" {
 		t.Errorf("%q", got)
+	}
+
+	// 管道一直不关也不来数据：等一会就不读了，和 Claude Code 一样提示一句。
+	defer func(d time.Duration) { stdinWait = d }(stdinWait)
+	stdinWait = 50 * time.Millisecond
+	r, w := io.Pipe()
+	defer w.Close()
+	if got, err := printInput("hi", r, &errOut); got != "hi" || err != nil || !strings.Contains(errOut.String(), "no stdin data received") {
+		t.Errorf("%q %v %q", got, err, errOut.String())
 	}
 }
