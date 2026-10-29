@@ -30,7 +30,7 @@ var pathFields = map[string][]struct{ tool, field string }{
 }
 
 // ParseRule 把一条 Claude Code 规则串转成内核规则；一条串可能落到几个内核工具上，后面的 id 加 #工具名。
-// 带内容的规则都靠谓词匹配，所以只能由代码生成、不能落盘（dev-docs/14-potatos-0.3.md §14.4）。
+// 带内容的规则都靠谓词匹配，所以只能由代码生成、不能落盘（dev-docs/14-potatos.md §14.4）。
 func ParseRule(id, s string, action kernel.RuleAction, base Base) ([]kernel.ApprovalRule, error) {
 	name, content, err := splitRule(s)
 	if err != nil {
