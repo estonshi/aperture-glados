@@ -6,7 +6,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/bmatcuk/doublestar/v4 v4.10.4
 	github.com/boyter/gocodewalker v1.5.1
-	github.com/estonshi/aperture-potatos v0.3.0
+	github.com/estonshi/aperture-potatos v0.4.0
 	howett.net/plist v1.0.1
 	mvdan.cc/sh/v3 v3.13.1
 )
