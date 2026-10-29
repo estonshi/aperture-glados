@@ -79,8 +79,11 @@ func TestReadThenAnswer(t *testing.T) {
 	}
 
 	sys := systemText(reqs[0])
+	if strings.Contains(sys, reminderRule) {
+		t.Error("the runtime conventions still say reminders are never requests") // potatOS 改了原句时 systemCore 不换，这里和下面一起报
+	}
 	for _, want := range []string{"Your name is GLaDOS.", "# Instructions from the agent developer", "always tag code blocks with their language",
-		"<environment>", "Working directory: " + cfg.Workdir, "Git repository: no"} {
+		"<environment>", "Working directory: " + cfg.Workdir, "Git repository: no", looseReminderRule} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
@@ -122,7 +125,7 @@ func TestHostSystemPrompt(t *testing.T) {
 			t.Errorf("system prompt still has %q", gone)
 		}
 	}
-	for _, kept := range []string{"<runtime-conventions>", "<environment>"} {
+	for _, kept := range []string{"<runtime-conventions>", "<environment>", looseReminderRule} {
 		if !strings.Contains(sys, kept) {
 			t.Errorf("system prompt lost %q", kept)
 		}
