@@ -64,24 +64,32 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: managed rule: %v\n", w)
 	}
-	for i, s := range cfg.DenyRules {
-		parsed, err := perm.ParseRule(fmt.Sprintf("agent:user:deny:%d", i), s, kernel.RuleDeny, base)
-		if err != nil {
-			return nil, nil, fmt.Errorf("deny rule: %w", err) // 拒绝规则读不懂就不启动，不能当它不存在
-		}
-		rules = append(rules, parsed...)
+	settingsPath := filepath.Join(cfg.ConfigDir, "settings.json")
+	type ruleList struct {
+		source string
+		action kernel.RuleAction
+		rules  []string
 	}
-	allow := cfg.AllowRules
-	if policy.ManagedRulesOnly {
-		allow = nil // allowManagedPermissionRulesOnly：用户的放行规则不算数
-	}
-	for i, s := range allow {
-		parsed, err := perm.ParseRule(fmt.Sprintf("agent:user:allow:%d", i), s, kernel.RuleAllow, base)
+	lists := []ruleList{{"user", kernel.RuleDeny, cfg.DenyRules}}
+	if !policy.ManagedRulesOnly { // allowManagedPermissionRulesOnly：用户的放行规则和 settings.json 里的规则都不算数
+		allow, deny, ask, err := perm.UserRules(settingsPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "glados: ignoring allow rule: %v\n", err)
-			continue
+			fmt.Fprintf(os.Stderr, "glados: ignoring the rules in %s: %v\n", settingsPath, err) // Claude Code 遇到读不懂的设置文件也是跳过
 		}
-		rules = append(rules, parsed...)
+		lists = append(lists, ruleList{"user", kernel.RuleAllow, cfg.AllowRules}, ruleList{"settings", kernel.RuleDeny, deny}, ruleList{"settings", kernel.RuleAsk, ask}, ruleList{"settings", kernel.RuleAllow, allow})
+	}
+	for _, l := range lists {
+		for i, s := range l.rules {
+			parsed, err := perm.ParseRule(fmt.Sprintf("agent:%s:%s:%d", l.source, l.action, i), s, l.action, base)
+			if err != nil && l.action == kernel.RuleDeny {
+				return nil, nil, fmt.Errorf("deny rule: %w", err) // 拒绝规则读不懂就不启动，不能当它不存在
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "glados: ignoring %s rule: %v\n", l.action, err)
+				continue
+			}
+			rules = append(rules, parsed...)
+		}
 	}
 	opts := []kernel.Option{
 		kernel.WithApprover(broker.Approve),
@@ -94,7 +102,13 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	if len(rules) > 0 {
 		opts = append(opts, kernel.WithApprovalRules(rules...))
 	}
-	hooks, warnings := perm.NewHooks(policy, filepath.Join(cfg.ConfigDir, "settings.json"), broker)
+	// 「以后都允许」默认照 Claude Code 写进用户设置，App 用 OnForever 换成存进它自己的 allowRules。
+	broker.OnForever = func(_ string, rules []string) {
+		if err := perm.AddAllow(settingsPath, rules); err != nil {
+			fmt.Fprintf(os.Stderr, "glados: saving the rule to %s: %v\n", settingsPath, err)
+		}
+	}
+	hooks, warnings := perm.NewHooks(policy, settingsPath, broker)
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: hooks: %v\n", w)
 	}
@@ -118,10 +132,16 @@ func (a *Agent) OnForever(fn func(sessionID string, rules []string)) { a.broker.
 
 // NewSession 建会话并装上权限：配置的模式、这个会话以前记下的「始终允许」。
 func (a *Agent) NewSession(ctx context.Context, opts ...kernel.SessionOption) (*kernel.Session, error) {
+	opts = append([]kernel.SessionOption{kernel.WithLabels(map[string]string{labelCwd: a.cfg.Workdir})}, opts...)
 	sess, err := a.Agent.NewSession(ctx, append(SessionOptions(a.cfg), opts...)...)
 	if err != nil {
 		return nil, err
 	}
+	return a.attach(ctx, sess)
+}
+
+// attach 给新建、恢复、fork 出来的会话装上权限模式和记下的「始终允许」。
+func (a *Agent) attach(ctx context.Context, sess *kernel.Session) (*kernel.Session, error) {
 	if err := a.modes.Set(sess, a.mode); err != nil {
 		_ = sess.Close(ctx)
 		return nil, err

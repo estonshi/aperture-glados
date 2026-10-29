@@ -383,6 +383,15 @@ func loadAllow(dir, sessionID string) ([]string, error) {
 	return readAllow(allowPath(dir, sessionID))
 }
 
+// CopyAllow 让 fork 出来的会话带上原会话记下的「始终允许」。
+func CopyAllow(dir, from, to string) error {
+	rules, err := loadAllow(dir, from)
+	if err != nil || len(rules) == 0 {
+		return err
+	}
+	return appendAllow(dir, to, rules)
+}
+
 func appendAllow(dir, sessionID string, rules []string) error {
 	if dir == "" {
 		return nil

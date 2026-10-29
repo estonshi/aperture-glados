@@ -48,11 +48,16 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err := os.MkdirAll(cfg.SessionsDir(), 0o700); err != nil {
 		return nil, err
 	}
+	st := jsonl.New(cfg.SessionsDir())
+	sessOpts, err := sessionOptions(cfg, st)
+	if err != nil {
+		return nil, err
+	}
 
 	opts := []kernel.Option{
 		std.Defaults(std.With(subagent.New(subagentOptions(cfg, p)))),
 		kernel.WithModel(provider.ModelRef{Provider: p, Model: cfg.Model.Name}),
-		kernel.WithStore(jsonl.New(cfg.SessionsDir())),
+		kernel.WithStore(st),
 		kernel.WithStorePolicy(kernel.StoreStrict), // 落盘失败就让这一轮失败，不然 Resume 回来的会话会缺内容
 		kernel.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 		kernel.WithLimits(kernel.Limits{MaxSteps: 200}),
@@ -73,6 +78,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		opts = append(opts, kernel.WithTool(sh.Bash()), kernel.WithTool(sh.BashOutput()), kernel.WithTool(sh.KillShell()), sh.SessionEndHook())
 	}
 	opts = append(opts, caps...)
+	opts = append(opts, sessOpts...)
 	opts = append(opts, promptOptions(cfg)...)
 	opts = append(opts, permOpts...)
 	ag, err := kernel.New(append(opts, extra...)...)

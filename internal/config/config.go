@@ -25,6 +25,7 @@ type Config struct {
 	ConfigDir    string
 	Model        ModelConfig
 	SystemPrompt string // 宿主给的替换提示词；空表示用 glados 自己的（dev-docs/04-core.md §4.3）
+	SessionID    string // --session-id：第一个新建的会话用这个 id
 	EnableBash   bool   // 独立 CLI 默认关，没有沙箱前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
 
 	ExtraDirs      []string // --add-dir：文件工具也能碰的额外目录，绝对路径
@@ -57,13 +58,15 @@ type Flags struct {
 	Model     string
 	BaseURL   string
 
+	SessionID string
+
 	EnableBash       bool
 	ClaudeCodePolicy bool // 也读 Claude Code 的托管设置（权限、env、hook 全部），默认只读 glados 自己的
 
 	AddDirs         []string
 	PermissionMode  string
-	AllowedTools    string // 逗号或空白分隔的规则串，括号里的空格不算分隔
-	DisallowedTools string
+	AllowedTools    []string // 每一项都是逗号或空白分隔的规则串，括号里的空格不算分隔
+	DisallowedTools []string
 }
 
 // Load 按 flag > 环境变量 > 默认值合并配置。
@@ -71,12 +74,13 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 	cfg := &Config{
 		Workdir:    f.Workdir,
 		ConfigDir:  first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
+		SessionID:  f.SessionID,
 		Model:      ModelConfig{API: first(f.API, APIAnthropic)},
 		EnableBash: f.EnableBash,
 
 		PermissionMode: f.PermissionMode, // 空串表示没指定，用托管设置的 defaultMode，再没有才是 default
-		AllowRules:     SplitRules(f.AllowedTools),
-		DenyRules:      SplitRules(f.DisallowedTools),
+		AllowRules:     SplitRules(f.AllowedTools...),
+		DenyRules:      SplitRules(f.DisallowedTools...),
 	}
 	if cfg.Workdir == "" {
 		wd, err := os.Getwd()
@@ -159,7 +163,15 @@ func PolicyPaths(goos, home string, claudeCode bool) []string {
 const PolicyDomain = "com.aperture.glados"
 
 // SplitRules 拆 --allowedTools 这类列表：逗号和空白是分隔，括号里的不算，Bash(npm test:*) 才不会被拆开。
-func SplitRules(s string) []string {
+func SplitRules(lists ...string) []string {
+	var out []string
+	for _, s := range lists {
+		out = append(out, splitRules(s)...)
+	}
+	return out
+}
+
+func splitRules(s string) []string {
 	var out []string
 	var cur strings.Builder
 	depth := 0

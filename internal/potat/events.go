@@ -145,6 +145,20 @@ type UsageUpdated struct {
 	Context ContextInfo `json:"context"`
 }
 
+// CommandCompleted 是斜杠命令跑完，Text 给人看。
+type CommandCompleted struct {
+	CommandID string `json:"command_id"`
+	Name      string `json:"name"`
+	Text      string `json:"text"`
+	Error     string `json:"error,omitempty"`
+}
+
+// ModelAnomaly 是模型输出疑似重复，只是提示，内核不因它改变行为（dev-docs/07-cli.md §7.2）。
+type ModelAnomaly struct {
+	MessageID string `json:"message_id"`
+	Kind      string `json:"kind"`
+}
+
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -207,6 +221,10 @@ func fromPayload(p event.Payload) any {
 	case *event.UsageUpdated:
 		c := d.Context
 		return &UsageUpdated{Step: fromUsage(d.StepUsage), Total: fromUsage(d.SessionTotal), Context: ContextInfo{UsedTokens: c.UsedTokens, WindowTokens: c.WindowTokens, ThresholdTokens: c.ThresholdTokens}}
+	case *event.CommandCompleted:
+		return &CommandCompleted{CommandID: d.CommandID, Name: d.Name, Text: d.Text, Error: d.Error}
+	case *event.ModelAnomaly:
+		return &ModelAnomaly{MessageID: d.MessageID, Kind: d.Kind}
 	case *event.Error:
 		return &Error{Code: d.Code, Message: d.Message, Fatal: d.Fatal}
 	}
