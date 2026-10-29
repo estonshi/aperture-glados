@@ -165,6 +165,60 @@ func TestPathRules(t *testing.T) {
 	check(t, "Read(**/*.pem)", kernel.RuleAllow, probe{"Read", `{}`, false})
 }
 
+// Read / Edit 的 deny、ask 规则也管 Bash 点名的文件，读写各查哪种规则照 claude 2.1.312。
+func TestPathRulesOnBash(t *testing.T) {
+	check(t, "Read(.env)", kernel.RuleDeny,
+		bash("cat .env", true),
+		bash("cat < .env", true),
+		bash("head -n 5 web/.env", true),
+		bash("ls && timeout 5 /bin/cat .env", true),
+		bash("echo $(tail .env)", true),
+		bash("grep -r KEY .env", true),
+		bash("grep -f .env x", true), // 模式文件也是读
+		bash("awk '{print}' .env", true),
+		bash("git -C web diff .env", true),
+		bash("cat 'unterminated", true), // 解析失败，朝严格方向
+		probe{"Bash", `{}`, true},
+		bash("cat README.md", false),
+		bash("ls", false),
+		bash("cat .env.example", false),
+		bash("grep .env .gitignore", false), // 第一个参数是模式
+		bash("grep -e .env README.md", false),
+		bash("find . -name .env", false),
+		bash("git add .env", false),
+		bash("echo x > .env", false),  // 写查 Edit 规则
+		bash("sed -n 1p .env", false), // claude 把 sed、cp 算成写
+		bash("cp .env /tmp/x", false),
+	)
+	check(t, "Read(~/.ssh/**)", kernel.RuleDeny,
+		bash("head ~/.ssh/id_rsa", true),
+		bash("cat $HOME/.ssh/id_rsa", true),
+		bash(`cat "${HOME}/.ssh/config"`, true),
+		bash("ls -la ~/.ssh", true),
+		bash("cd ~/.ssh && ls", true),
+		bash("cat ~/.sshx/a", false),
+		bash("cat $SSH_DIR/id_rsa", false), // 别的变量静态定不了
+	)
+	check(t, "Edit(.env)", kernel.RuleDeny,
+		bash("echo x > .env", true),
+		bash("echo x >> web/.env", true),
+		bash("make 2>&1 | tee -a .env", true),
+		bash("sed -i s/a/b/ .env", true),
+		bash("cp a .env", true),
+		bash("touch .env", true),
+		bash("cat .env", false),
+		bash("cat < .env", false),
+	)
+	check(t, "Edit(//**)", kernel.RuleDeny,
+		bash("echo x > out.txt", true),
+		bash("ls 2>/dev/null", false), // 设备不算文件
+		bash("ls 2>&1", false),
+	)
+	check(t, "Read(**/*.pem)", kernel.RuleAsk, bash("cat certs/key.pem", true), bash("cat key.txt", false))
+	check(t, "Read(.env)", kernel.RuleAllow, bash("cat .env", false))
+	check(t, "Read", kernel.RuleDeny, bash("cat .env", false)) // 不带路径的规则 claude 也不往 Bash 上套
+}
+
 func TestOtherRules(t *testing.T) {
 	fetch := func(u string, want bool) probe { return probe{"WebFetch", `{"url":"` + u + `","prompt":"p"}`, want} }
 	check(t, "WebFetch(domain:github.com)", kernel.RuleAllow,
