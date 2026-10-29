@@ -76,25 +76,17 @@ func repl(ctx context.Context, cfg *config.Config, o Options, rl lineReader, out
 	}
 	fmt.Fprintln(out, dim+"/help for commands · Ctrl-C to interrupt · Ctrl-C twice or Ctrl-D to exit"+reset)
 
-	ectx, stop := context.WithCancel(ctx)
-	defer stop()
 	r := newRenderer(out)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for ev, err := range sess.Events(ectx) {
-			if err != nil {
-				return
-			}
-			r.handle(ev)
-		}
-	}()
+	stop, err := sess.Subscribe(r.handle, false) // 在发第一句之前订阅，带着提示词启动时开头的事件才不会漏
+	if err != nil {
+		fmt.Fprintln(stderr, "glados:", err)
+		return 1
+	}
+	defer stop()
 	if o.Prompt != "" {
 		send(sess, o.Prompt, out)
 	}
 	loop(sess, term, r, rl, out)
-	stop()
-	<-done
 	return 0
 }
 

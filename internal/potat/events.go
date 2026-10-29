@@ -155,8 +155,11 @@ type CommandCompleted struct {
 
 // ModelAnomaly 是模型输出疑似重复，只是提示，内核不因它改变行为（dev-docs/07-cli.md §7.2）。
 type ModelAnomaly struct {
-	MessageID string `json:"message_id"`
-	Kind      string `json:"kind"`
+	MessageID  string `json:"message_id"`
+	BlockIndex int    `json:"block_index"`
+	Channel    string `json:"channel,omitempty"`
+	Kind       string `json:"kind"`
+	Offset     int    `json:"offset"`
 }
 
 type Error struct {
@@ -224,7 +227,7 @@ func fromPayload(p event.Payload) any {
 	case *event.CommandCompleted:
 		return &CommandCompleted{CommandID: d.CommandID, Name: d.Name, Text: d.Text, Error: d.Error}
 	case *event.ModelAnomaly:
-		return &ModelAnomaly{MessageID: d.MessageID, Kind: d.Kind}
+		return &ModelAnomaly{MessageID: d.MessageID, BlockIndex: d.BlockIndex, Channel: d.Channel, Kind: d.Kind, Offset: d.Offset}
 	case *event.Error:
 		return &Error{Code: d.Code, Message: d.Message, Fatal: d.Fatal}
 	}

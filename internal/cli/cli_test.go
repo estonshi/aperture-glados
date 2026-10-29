@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"iter"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,67 +15,9 @@ import (
 	"time"
 
 	"github.com/estonshi/aperture-glados/internal/config"
+	"github.com/estonshi/aperture-glados/internal/fakemodel"
 	"github.com/estonshi/aperture-glados/internal/potat"
 )
-
-// fakeModel 是假的 Anthropic Messages 接口：按顺序回放 replies，记下每次请求的正文。
-type fakeModel struct {
-	mu       sync.Mutex
-	replies  []modelReply
-	requests []string
-}
-
-type modelReply struct {
-	text string
-	tool string // 非空时回一个工具调用，input 是 JSON
-	in   string
-}
-
-func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasSuffix(r.URL.Path, "/messages") {
-		http.NotFound(w, r) // provider 还会查模型信息，查不到就用默认值
-		return
-	}
-	body, _ := io.ReadAll(r.Body)
-	f.mu.Lock()
-	f.requests = append(f.requests, string(body))
-	if len(f.replies) == 0 {
-		f.mu.Unlock()
-		http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"no more replies"}}`, http.StatusBadRequest)
-		return
-	}
-	rp := f.replies[0]
-	f.replies = f.replies[1:]
-	n := len(f.requests)
-	f.mu.Unlock()
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	ev := func(typ string, data any) {
-		b, _ := json.Marshal(data)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", typ, b)
-	}
-	ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": fmt.Sprintf("msg_%d", n), "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": []any{}, "usage": map[string]int{"input_tokens": 10, "output_tokens": 0}}})
-	stop := "end_turn"
-	if rp.tool != "" {
-		stop = "tool_use"
-		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d", n), "name": rp.tool, "input": map[string]any{}}})
-		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": rp.in}})
-	} else {
-		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
-		for _, part := range strings.SplitAfter(rp.text, " ") {
-			ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": part}})
-		}
-	}
-	ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
-	ev("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}, "usage": map[string]int{"output_tokens": 5}})
-	ev("message_stop", map[string]any{"type": "message_stop"})
-}
-
-func (f *fakeModel) lastRequest() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests[len(f.requests)-1]
-}
 
 func testConfig(t *testing.T, url, workdir, configDir string) *config.Config {
 	t.Helper()
@@ -147,12 +87,12 @@ func (f *fakeTerminal) SaveToHistory(s string) error { return nil }
 // TestReadEditExplain 是 M4 的验收：交互里读文件、改文件（审批选「本会话内总是允许」）、说明；
 // --resume 回来上下文还在，「始终允许」和读过的文件也还在，不用重读、不用再问就能改。
 func TestReadEditExplain(t *testing.T) {
-	model := &fakeModel{replies: []modelReply{
-		{tool: "Read", in: `{"file_path":"a.txt"}`},
-		{tool: "Edit", in: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
-		{text: "I changed hello to world in a.txt."},
-		{tool: "Edit", in: `{"file_path":"a.txt","old_string":"world","new_string":"again"}`},
-		{text: "Done again."},
+	model := &fakemodel.Model{Replies: []fakemodel.Reply{
+		{Tool: "Read", In: `{"file_path":"a.txt"}`},
+		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
+		{Text: "I changed hello to world in a.txt."},
+		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"world","new_string":"again"}`},
+		{Text: "Done again."},
 	}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
@@ -202,7 +142,7 @@ func TestReadEditExplain(t *testing.T) {
 	if b, _ := os.ReadFile(file); string(b) != "again\n" {
 		t.Errorf("file is %q; screen:\n%s", b, out2.String())
 	}
-	if req := model.lastRequest(); !strings.Contains(req, "I changed hello to world in a.txt.") {
+	if req := model.LastRequest(); !strings.Contains(req, "I changed hello to world in a.txt.") {
 		t.Errorf("the resumed request lacks the earlier context: %s", req)
 	}
 }

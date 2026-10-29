@@ -41,6 +41,7 @@ type ModelConfig struct {
 	BaseURL       string
 	APIKey        string
 	ContextWindow int               // 0 表示用模型自己的窗口
+	Effort        string            // 思考强度，App 的写法：off / low / medium / high / xhigh / max；空表示用模型的默认
 	Tiers         map[string]string // Agent 工具 model 参数的档名 → 模型名；只列配置了的档
 }
 

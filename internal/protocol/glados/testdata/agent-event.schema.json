@@ -1,0 +1,1163 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "session",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "user_echo",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "auto_turn",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "type": "number"
+        },
+        "type": {
+          "const": "context",
+          "type": "string"
+        },
+        "used": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "used",
+        "max"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "user_anchor",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "message_read",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "turn_anchor",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "text_delta",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "thinking",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "input": {},
+        "kind": {
+          "$ref": "#/definitions/ToolKind"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/definitions/ToolLocation"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/ToolStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_call",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "name",
+        "kind",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "isError": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/definitions/ToolStatus"
+        },
+        "type": {
+          "const": "tool_result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "input": {},
+        "options": {
+          "items": {
+            "$ref": "#/definitions/PermissionOption"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "type": {
+          "const": "permission_request",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "title",
+        "toolName",
+        "options"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "permission_resolved",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "label"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "allow_rules",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "rules"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "usage",
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/definitions/Usage"
+        }
+      },
+      "required": [
+        "type",
+        "usage"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agentCallId": {
+                "type": "string"
+              },
+              "callId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "toolCallId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "tasks",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "type": {
+          "const": "task_done",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/PlanEntry"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "plan",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "entries"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "stopReason": {
+          "$ref": "#/definitions/StopReason"
+        },
+        "type": {
+          "const": "done",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "stopReason"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "card": {
+          "$ref": "#/definitions/CommandCard"
+        },
+        "type": {
+          "const": "card",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "card"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "title"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/AuthState"
+        },
+        "type": {
+          "const": "auth",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "state"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "hint": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "commands",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "commands"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "type": "string"
+        },
+        "efforts": {
+          "items": {
+            "$ref": "#/definitions/ConfigChoice"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/definitions/ConfigChoice"
+          },
+          "type": "array"
+        },
+        "modes": {
+          "items": {
+            "$ref": "#/definitions/ConfigChoice"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "config_options",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "models",
+        "efforts"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "caps": {
+          "additionalProperties": false,
+          "properties": {
+            "backgroundTasks": {
+              "description": "后台任务面板；Claude Code 是让适配器转发 SDK 原始消息拿到的（PLAN §17.3）。",
+              "type": "boolean"
+            },
+            "cancel": {
+              "type": "boolean"
+            },
+            "fork": {
+              "type": "boolean"
+            },
+            "interject": {
+              "description": "跑着的时候发的话能不能插进当前这轮；不能的就在界面上排队，这轮结束再发。",
+              "type": "boolean"
+            },
+            "localFiles": {
+              "type": "boolean"
+            },
+            "mcp": {
+              "type": "boolean"
+            },
+            "permissionApproval": {
+              "type": "boolean"
+            },
+            "resume": {
+              "type": "boolean"
+            },
+            "rewind": {
+              "description": "ACP 两家靠自己适配器里的 `_agentdesktop/rewind`，握手没声明就关掉（PLAN §32）。",
+              "type": "boolean"
+            },
+            "stopTasks": {
+              "description": "Claude Code 走的那条路只能看不能停（PLAN §17.3）。",
+              "type": "boolean"
+            },
+            "structuredTools": {
+              "type": "boolean"
+            },
+            "terminal": {
+              "type": "boolean"
+            },
+            "thinkingLevel": {
+              "type": "boolean"
+            },
+            "toBackground": {
+              "description": "正在跑的前台 Bash、子 agent 能转到后台；Claude Code 要等适配器握手时声明（PLAN §30.4）。",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "type": {
+          "const": "capabilities",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "caps"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "suggestion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "continues": {
+          "type": "boolean"
+        },
+        "discardTurnText": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "type": "object"
+    }
+  ],
+  "definitions": {
+    "AuthState": {
+      "description": "登录态只能靠 agent 推送，没有查询方法；「查不出来」和「确定没登录」是两种状态（PLAN §12.7）。",
+      "enum": [
+        "unknown",
+        "none",
+        "ok"
+      ],
+      "type": "string"
+    },
+    "CommandCard": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "categories": {
+              "items": {
+                "$ref": "#/definitions/ContextCategory"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "context",
+              "type": "string"
+            },
+            "max": {
+              "type": "number"
+            },
+            "model": {
+              "type": "string"
+            },
+            "used": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "used",
+            "max",
+            "categories"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "added": {
+              "type": "number"
+            },
+            "apiMs": {
+              "type": "number"
+            },
+            "costUSD": {
+              "type": "number"
+            },
+            "kind": {
+              "const": "usage",
+              "type": "string"
+            },
+            "limits": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "group": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "percent": {
+                        "type": "number"
+                      },
+                      "resetsAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "group",
+                      "kind",
+                      "percent",
+                      "resetsAt",
+                      "severity"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "额度行原样来自服务端：分组、种类、范围都由它定，null 是没查到。"
+            },
+            "limitsNote": {
+              "description": "limits 为 null 时显示的说明，不给就用默认那句（PLAN §23.10）。",
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cacheRead": {
+                    "type": "number"
+                  },
+                  "cacheWrite": {
+                    "type": "number"
+                  },
+                  "input": {
+                    "type": "number"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "output": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "model",
+                  "input",
+                  "output",
+                  "cacheRead",
+                  "cacheWrite"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "removed": {
+              "type": "number"
+            },
+            "spend": {
+              "additionalProperties": false,
+              "description": "模型提供商这把 Key 的累计花费和预算，查的那一刻的值（PLAN §23.11）。",
+              "properties": {
+                "balance": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "monthly": {
+                  "type": "boolean"
+                },
+                "used": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "used",
+                "max"
+              ],
+              "type": "object"
+            },
+            "totalMs": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "costUSD",
+            "apiMs",
+            "totalMs",
+            "added",
+            "removed",
+            "models",
+            "limits"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "context": {
+              "additionalProperties": false,
+              "properties": {
+                "max": {
+                  "type": "number"
+                },
+                "used": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "used",
+                "max"
+              ],
+              "type": "object"
+            },
+            "fields": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "status",
+              "type": "string"
+            },
+            "limits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "left": {
+                    "type": "number"
+                  },
+                  "resets": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "left"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "tokens": {
+              "additionalProperties": false,
+              "properties": {
+                "cached": {
+                  "type": "number"
+                },
+                "input": {
+                  "type": "number"
+                },
+                "output": {
+                  "type": "number"
+                },
+                "reasoning": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "input",
+                "cached",
+                "output",
+                "reasoning"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "kind",
+            "fields",
+            "limits"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "/context、/usage、/status 的结果画成卡片，不当 markdown 显示（PLAN §22.6）。"
+    },
+    "ConfigChoice": {
+      "additionalProperties": false,
+      "description": "枚举项要带友好名：agent 报的是 opus[1m] 这种内部值，界面上该显示 \"Opus 5\"。",
+      "properties": {
+        "disabled": {
+          "description": "菜单里灰着、选不了，比如 GLaDOS 没配模型的档。",
+          "type": "boolean"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ContextCategory": {
+      "additionalProperties": false,
+      "description": "kind 沿用 SDK 的分法：deferred 是按需加载、不占窗口的工具，buffer 是自动压缩预留。",
+      "properties": {
+        "kind": {
+          "enum": [
+            "used",
+            "free",
+            "buffer",
+            "deferred"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "tokens",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PermissionOption": {
+      "additionalProperties": false,
+      "description": "选项形状对齐 ACP 的 session/request_permission，四种来源共用同一套审批 UI。",
+      "properties": {
+        "kind": {
+          "enum": [
+            "allow_once",
+            "allow_always",
+            "reject_once",
+            "reject_always"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "optionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "optionId",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PlanEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "completed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "status"
+      ],
+      "type": "object"
+    },
+    "StopReason": {
+      "enum": [
+        "end_turn",
+        "max_tokens",
+        "refusal",
+        "cancelled",
+        "error"
+      ],
+      "type": "string"
+    },
+    "ToolKind": {
+      "enum": [
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "other"
+      ],
+      "type": "string"
+    },
+    "ToolLocation": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "number"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ToolStatus": {
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "Usage": {
+      "additionalProperties": false,
+      "properties": {
+        "cacheCreationTokens": {
+          "type": "number"
+        },
+        "cacheReadTokens": {
+          "type": "number"
+        },
+        "costUSD": {
+          "description": "内核自报的费用一律当参考值，真实成本以网关 /spend/logs 为准。",
+          "type": "number"
+        },
+        "inputTokens": {
+          "type": "number"
+        },
+        "outputTokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "inputTokens",
+        "outputTokens"
+      ],
+      "type": "object"
+    }
+  }
+}

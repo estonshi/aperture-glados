@@ -17,6 +17,8 @@ type options struct {
 	run     cli.Options
 	help    bool
 	version bool
+	serve   bool // glados serve --stdio：协议 B，宿主通过 stdin / stdout 驱动（dev-docs/08-protocol.md）
+	stdio   bool
 
 	skipPermissions bool
 }
@@ -85,6 +87,13 @@ var argSpecs = []argSpec{
 		o.flags.ClaudeCodePolicy = true
 		return nil
 	}},
+	{[]string{"--stdio"}, boolArg, "", "with serve: speak the protocol on stdin / stdout", func(o *options, _ []string) error { o.stdio = true; return nil }},
+	{[]string{"--protocol"}, valueArg, "<name>", `with serve: "glados" (default)`, func(o *options, v []string) error {
+		if v[0] != "glados" {
+			return fmt.Errorf("--protocol %q is not supported yet (want glados)", v[0])
+		}
+		return nil
+	}},
 	{[]string{"-v", "--version"}, boolArg, "", "print the version", func(o *options, _ []string) error { o.version = true; return nil }},
 	{[]string{"-h", "--help"}, boolArg, "", "show this help", func(o *options, _ []string) error { o.help = true; return nil }},
 }
@@ -92,6 +101,9 @@ var argSpecs = []argSpec{
 // parseArgs 照 Claude Code（commander）的规矩解析：参数可以写在提示词前后，--x=v 和 --x v 都行，-- 之后都是提示词。
 func parseArgs(args []string) (*options, error) {
 	o := &options{}
+	if len(args) > 0 && args[0] == "serve" {
+		o.serve, args = true, args[1:]
+	}
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -146,6 +158,12 @@ func parseArgs(args []string) (*options, error) {
 	if o.skipPermissions {
 		o.flags.PermissionMode = "bypassPermissions"
 	}
+	if o.serve != o.stdio {
+		return nil, errors.New("--stdio goes with serve: glados serve --stdio")
+	}
+	if o.serve && (o.run.Print || o.run.Prompt != "" || o.run.Continue || o.run.Resume) {
+		return nil, errors.New("serve takes no prompt; the host opens the session with session/open")
+	}
 	if o.run.Continue && o.run.Resume {
 		return nil, errors.New("use either --continue or --resume, not both")
 	}
@@ -173,5 +191,5 @@ func usage(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  %-40s %s\n", left, s.help)
 	}
-	fmt.Fprint(w, "\nCommands:\n  version                                  print the version\n")
+	fmt.Fprint(w, "\nCommands:\n  serve --stdio                            run for a host over JSON-RPC on stdin / stdout\n  version                                  print the version\n")
 }

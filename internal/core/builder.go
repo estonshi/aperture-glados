@@ -56,7 +56,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 
 	opts := []kernel.Option{
 		std.Defaults(std.With(subagent.New(subagentOptions(cfg, p)))),
-		kernel.WithModel(provider.ModelRef{Provider: p, Model: cfg.Model.Name}),
+		kernel.WithModel(provider.ModelRef{Provider: p, Model: cfg.Model.Name, Params: ModelParams(cfg.Model.Effort)}),
 		kernel.WithStore(st),
 		kernel.WithStorePolicy(kernel.StoreStrict), // 落盘失败就让这一轮失败，不然 Resume 回来的会话会缺内容
 		kernel.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
