@@ -347,3 +347,13 @@ func (s *Session) TaskOutput(ctx context.Context, id string) (string, error) {
 	}
 	return info.Progress.Text, nil
 }
+
+// Title 给会话起标题（只起一次）；起过或没东西可起时回空串。
+func (a *Agent) Title(ctx context.Context, sess *Session) (string, error) {
+	return a.ag.Title(ctx, sess.s)
+}
+
+// Suggest 预测用户的下一句；模型没把握时回空串。
+func (a *Agent) Suggest(ctx context.Context, sess *Session) (string, error) {
+	return a.ag.Suggest(ctx, sess.s)
+}

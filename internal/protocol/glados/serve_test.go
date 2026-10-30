@@ -117,7 +117,7 @@ func types(evs []map[string]any) []string {
 
 // TestSendApproveToolDone 是 M5 的验收：脚本通过 stdin 喂 JSON-RPC、读 stdout，跑通「发消息 → 审批 → 工具 → done」。
 func TestSendApproveToolDone(t *testing.T) {
-	model := &fakemodel.Model{Replies: []fakemodel.Reply{
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{
 		{Tool: "Read", In: `{"file_path":"a.txt"}`},
 		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
 		{Text: "Changed it."},

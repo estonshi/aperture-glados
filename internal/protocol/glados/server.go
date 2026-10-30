@@ -31,6 +31,7 @@ type Options struct {
 // Serve 跑一个协议 B 连接；一个进程一个会话（§8.1），session/close 或 stdin 结束时返回。
 func Serve(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	s := &server{conn: stdio.NewConn(out), opt: o, done: make(chan struct{})}
+	s.bg, s.stopBg = context.WithCancel(context.Background())
 	s.asker = &asker{s: s, pending: map[string]chan outcome{}}
 	err := stdio.Serve(ctx, in, s.conn, s.handle, s.done)
 	s.shutdown()
@@ -44,7 +45,10 @@ type server struct {
 	asker *asker
 
 	mu         sync.Mutex
-	raw        bool // initialize 要了 rawEvents：另发 potatos/event
+	raw        bool            // initialize 要了 rawEvents：另发 potatos/event
+	suggest    bool            // 一轮结束后预测下一句（App 的 promptSuggestions）
+	bg         context.Context // 标题、预测这些后台调用用它，关会话时取消
+	stopBg     context.CancelFunc
 	ag         *potat.Agent
 	sess       *potat.Session
 	stop       func()
@@ -136,14 +140,15 @@ func (s *server) initialize(params json.RawMessage) (any, error) {
 	var p struct {
 		ProtocolVersion int `json:"protocolVersion"`
 		Options         struct {
-			RawEvents bool `json:"rawEvents"`
+			RawEvents         bool `json:"rawEvents"`
+			PromptSuggestions bool `json:"promptSuggestions"`
 		} `json:"options"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.raw = p.Options.RawEvents
+	s.raw, s.suggest = p.Options.RawEvents, p.Options.PromptSuggestions
 	s.mu.Unlock()
 	if p.ProtocolVersion != 0 && p.ProtocolVersion != ProtocolVersion {
 		return nil, stdio.Errorf(stdio.CodeInvalidParams, "protocol version %d is not supported (want %d)", p.ProtocolVersion, ProtocolVersion)
@@ -172,6 +177,7 @@ type openParams struct {
 	PermissionMode string            `json:"permissionMode"`
 	AllowRules     []string          `json:"allowRules"`
 	SystemPrompt   string            `json:"systemPrompt"`
+	Suggestions    *bool             `json:"promptSuggestions"` // 盖过 initialize 里的
 	McpConfig      string            `json:"mcpConfig"`
 	PluginPaths    []string          `json:"pluginPaths"`
 	Subagents      []json.RawMessage `json:"subagents"`
@@ -322,6 +328,9 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	s.mu.Lock()
 	s.ag, s.sess, s.stop, s.pump, s.uuids = ag, sess, stop, pm, uuids
 	s.model, s.effort = cfg.Model.Name, cfg.Model.Effort
+	if p.Suggestions != nil {
+		s.suggest = *p.Suggestions
+	}
 	s.mu.Unlock()
 
 	return &stdio.Then{Result: map[string]any{"sessionId": sess.ID()}, Fn: func() { s.greet(cfg, ag, sess, &p) }}, nil
@@ -416,6 +425,7 @@ func (s *server) shutdown() {
 	s.closed = true
 	ag, sess, stop := s.ag, s.sess, s.stop
 	s.mu.Unlock()
+	s.stopBg()
 	if stop != nil {
 		stop()
 	}

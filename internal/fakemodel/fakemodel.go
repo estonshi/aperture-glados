@@ -14,6 +14,7 @@ import (
 type Model struct {
 	mu       sync.Mutex
 	Replies  []Reply
+	Route    func(body string) (Reply, bool) // 先问它：后台并发的请求（标题、预测）按内容挑回复，不占 Replies 的顺序
 	requests []string
 }
 
@@ -32,13 +33,19 @@ func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	f.requests = append(f.requests, string(body))
-	if len(f.Replies) == 0 {
+	rp, routed := Reply{}, false
+	if f.Route != nil {
+		rp, routed = f.Route(string(body))
+	}
+	if !routed && len(f.Replies) == 0 {
 		f.mu.Unlock()
 		http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"no more replies"}}`, http.StatusBadRequest)
 		return
 	}
-	rp := f.Replies[0]
-	f.Replies = f.Replies[1:]
+	if !routed {
+		rp = f.Replies[0]
+		f.Replies = f.Replies[1:]
+	}
 	n := len(f.requests)
 	f.mu.Unlock()
 
@@ -69,4 +76,11 @@ func (f *Model) LastRequest() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests[len(f.requests)-1]
+}
+
+// Requests 是收到的全部请求正文，按到达先后。
+func (f *Model) Requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.requests...)
 }

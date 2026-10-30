@@ -1,8 +1,10 @@
 package glados
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,9 @@ type pump struct {
 	retrying bool   // 发过重试的状态行，下一条消息开始时清掉
 	compact  string // 正在压缩时那张卡的 id
 	compacts int    // 压缩卡的序号
+
+	titled     bool               // 这个进程里已经起过标题
+	cancelHint context.CancelFunc // 还没回来的下一句预测，新的一轮开始时取消
 
 	listTasks func() []potat.TaskInfo
 	tasksMu   sync.Mutex
@@ -63,6 +68,10 @@ func (p *pump) handle(ev potat.Event) {
 	switch d := ev.Data.(type) {
 	case *potat.TurnStarted:
 		p.running = true
+		if p.cancelHint != nil {
+			p.cancelHint() // 用户已经发了新消息，预测作废
+			p.cancelHint = nil
+		}
 		if d.Trigger == "task" || d.Trigger == "reminder" {
 			p.s.emit(map[string]any{"type": "auto_turn", "text": "后台任务有结果了，agent 接着处理"}) // 和 App 现在的说法一样
 		}
@@ -143,6 +152,9 @@ func (p *pump) handle(ev potat.Event) {
 	case *potat.TurnCompleted:
 		p.running = false
 		p.turnEnd(d)
+		if d.Outcome == potat.OutcomeCompleted {
+			p.afterTurn()
+		}
 	}
 }
 
@@ -406,4 +418,40 @@ func retryNote(d *potat.ModelRetry) string {
 		why += fmt.Sprintf("（%d）", d.Status)
 	}
 	return fmt.Sprintf("模型提供商%s，%d 秒后第 %d 次重试", why, max(1, (d.DelayMs+500)/1000), d.Attempt)
+}
+
+// afterTurn 在一轮正常结束后，后台起标题（只起一次）和预测下一句；都是另一次模型调用，不挡事件流。
+func (p *pump) afterTurn() {
+	p.s.mu.Lock()
+	ag, sess, bg, suggest := p.s.ag, p.s.sess, p.s.bg, p.s.suggest
+	p.s.mu.Unlock()
+	if ag == nil || sess == nil {
+		return
+	}
+	if !p.titled {
+		p.titled = true
+		go func() {
+			t, err := ag.Title(bg, sess)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "glados: title:", err) // stdout 只能有协议帧
+			} else if t != "" {
+				p.s.emit(map[string]any{"type": "title", "title": t})
+			}
+		}()
+	}
+	if suggest {
+		ctx, cancel := context.WithCancel(bg)
+		p.cancelHint = cancel
+		go func() {
+			defer cancel()
+			t, err := ag.Suggest(ctx, sess)
+			switch {
+			case ctx.Err() != nil:
+			case err != nil:
+				fmt.Fprintln(os.Stderr, "glados: suggestion:", err)
+			case t != "":
+				p.s.emit(map[string]any{"type": "suggestion", "text": t})
+			}
+		}()
+	}
 }

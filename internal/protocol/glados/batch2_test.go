@@ -28,7 +28,7 @@ func (h *host) turn(id, text string) map[string]any {
 }
 
 func TestSessionControls(t *testing.T) {
-	model := &fakemodel.Model{Replies: []fakemodel.Reply{
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{
 		{Tool: "Read", In: `{"file_path":"a.txt"}`},
 		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"hello","new_string":"world"}`},
 		{Text: "done one"},
@@ -160,7 +160,7 @@ func TestSessionControls(t *testing.T) {
 }
 
 func TestSideQuestion(t *testing.T) {
-	model := &fakemodel.Model{Replies: []fakemodel.Reply{{Text: "main answer"}, {Text: "side answer"}, {Text: "main again"}}}
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "main answer"}, {Text: "side answer"}, {Text: "main again"}}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 	work, confDir := t.TempDir(), t.TempDir()

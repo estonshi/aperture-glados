@@ -102,3 +102,9 @@ func inGitRepo(dir string) bool {
 
 // sideChatNote 加在旁路提问前面，让模型知道自己在旁路会话里（dev-docs/reminders.md 第 13 条，2026-10-30 定）。
 const sideChatNote = "<side-chat>\nThis is a side chat branched off the main session. Only read-only tools are available here, and nothing said here goes back to the main session.\n</side-chat>\n\n"
+
+// titlePrompt 是起会话标题的唯一一条用户消息，两个 %s 是第一句用户消息和第一条回复（dev-docs/reminders.md 第 13 条，2026-10-30 定）。
+const titlePrompt = "Write a title for this conversation in 3 to 7 words, in the language the user wrote in. Reply with the title only: no quotes, no trailing punctuation.\n\n<user>\n%s\n</user>\n<assistant>\n%s\n</assistant>"
+
+// suggestionPrompt 接在整段对话后面，预测用户的下一句；回 - 表示没把握（dev-docs/reminders.md 第 13 条，2026-10-30 定）。
+const suggestionPrompt = "<suggestion-mode>\nGuess the message the user will most likely send next, written as they would write it, in their language: one short line such as the next step of the work, a go-ahead, or a follow-up question. Only if you cannot guess a sensible next message, reply with exactly: -\nReply with that line only. Do not call tools.\n</suggestion-mode>"
