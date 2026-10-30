@@ -172,8 +172,7 @@ type openParams struct {
 		Effort        string `json:"effort"`
 		ContextWindow int    `json:"contextWindow"`
 	} `json:"provider"`
-	AliasModels    map[string]string `json:"aliasModels"`
-	DefaultTier    string            `json:"defaultTier"`
+	AliasModels    map[string]string `json:"aliasModels"` // App 的 defaultTier 不用：没配的档不补
 	PermissionMode string            `json:"permissionMode"`
 	AllowRules     []string          `json:"allowRules"`
 	SystemPrompt   string            `json:"systemPrompt"`
@@ -223,10 +222,7 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 		}
 	}
 	for _, tier := range config.Tiers {
-		m := p.AliasModels[tier]
-		if m == "" {
-			m = p.AliasModels[p.DefaultTier] // 没配的档落到默认档，和 App 一样
-		}
+		m := p.AliasModels[tier] // 没配的档不补：分档说明和 Agent 工具只列配了的档，用户点名没配的档时模型照实说（2026-10-30 定）
 		if m == "" {
 			continue
 		}

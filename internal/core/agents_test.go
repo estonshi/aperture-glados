@@ -46,7 +46,7 @@ func TestAgentThroughCompat(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
-		toolCallSteps("p1", "Agent", `{"subagent_type":"Explore","description":"read notes","prompt":"Read notes.txt","model":"haiku","effort":"low"}`),
+		toolCallSteps("p1", "Agent", `{"subagent_type":"Explore","description":"read notes","prompt":"Read notes.txt","model":"mini","effort":"low"}`),
 		toolCallSteps("k1", "Read", `{"file_path":"notes.txt"}`),
 		textSteps("notes.txt says alpha"),
 		textSteps("done"))
@@ -79,9 +79,19 @@ func TestAgentThroughCompat(t *testing.T) {
 		t.Errorf("main tools: %v", names)
 	}
 	agentSchema := schemaOf(main, "Agent")
-	for _, want := range []string{`"subagent_type"`, `"run_in_background"`, `"haiku"`, `"opus"`, `"inherit"`, `"xhigh"`, "Explore", "Plan", "general-purpose"} {
+	for _, want := range []string{`"subagent_type"`, `"run_in_background"`, `"mini"`, `"grand"`, `"inherit"`, `"xhigh"`, "Explore", "Plan", "general-purpose"} {
 		if !strings.Contains(agentSchema, want) && !strings.Contains(main.Tools[slices.Index(names, "Agent")].Description, want) {
 			t.Errorf("Agent definition lacks %s", want)
+		}
+	}
+	// 分档说明只列配了的档，模型看不到 Claude 的别名和具体模型名。
+	sys := systemText(main)
+	if !strings.Contains(sys, "- mini: fast and cheap") || !strings.Contains(sys, "- grand: hard problems") || strings.Contains(sys, "- standard") {
+		t.Errorf("tier note: %s", sys)
+	}
+	for _, leak := range []string{"haiku", "opus", "m-haiku", `"sonnet"`} {
+		if strings.Contains(sys, leak) || strings.Contains(agentSchema, leak) {
+			t.Errorf("the model sees %q", leak)
 		}
 	}
 	if strings.Contains(agentSchema, `"agent_type"`) || !strings.Contains(schemaOf(main, "Bash"), `"run_in_background"`) {

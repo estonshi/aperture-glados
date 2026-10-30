@@ -51,6 +51,13 @@ func promptOptions(cfg *config.Config) []kernel.Option {
 		kernel.WithNickname(nickname),
 		kernel.WithDescription(description),
 		kernel.WithPromptSection(kernel.PromptSection{
+			Name: "model_tiers", // 宿主换掉系统提示词时也留着，App 现在也是把分档说明拼在它的提示词后面
+			Slot: kernel.SlotCapabilities,
+			Render: func(ctx context.Context, rc kernel.RenderContext) (string, error) {
+				return tierNote(cfg.Model.Tiers), nil
+			},
+		}),
+		kernel.WithPromptSection(kernel.PromptSection{
 			Name: "environment",
 			Slot: kernel.SlotEnvironment,
 			Render: func(ctx context.Context, rc kernel.RenderContext) (string, error) {
@@ -108,3 +115,18 @@ const titlePrompt = "Write a title for this conversation in 3 to 7 words, in the
 
 // suggestionPrompt 接在整段对话后面，预测用户的下一句；回 - 表示没把握（dev-docs/reminders.md 第 13 条，2026-10-30 定）。
 const suggestionPrompt = "<suggestion-mode>\nGuess the message the user will most likely send next, written as they would write it, in their language: one short line such as the next step of the work, a go-ahead, or a follow-up question. Only if you cannot guess a sensible next message, reply with exactly: -\nReply with that line only. Do not call tools.\n</suggestion-mode>"
+
+// tierNote 是分档说明，只列配了的档、不写具体模型（2026-10-30 定）；没配档时没有这一节。
+func tierNote(tiers map[string]string) string {
+	var lines []string
+	for _, t := range config.Tiers {
+		if _, ok := tiers[t]; ok {
+			lines = append(lines, "- "+tierNames[t]+": "+tierUses[t])
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "<model_tiers>\nThe Agent tool's model parameter picks a tier for the subagent:\n" + strings.Join(lines, "\n") +
+		"\nChoose the tier by how hard the task is, and leave model out to run the subagent on this session's model. When the user names a tier, use it; if that tier is not listed here, tell the user it is not configured for this session.\n</model_tiers>"
+}

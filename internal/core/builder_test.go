@@ -130,6 +130,15 @@ func TestHostSystemPrompt(t *testing.T) {
 			t.Errorf("system prompt lost %q", kept)
 		}
 	}
+	if strings.Contains(sys, "<model_tiers>") {
+		t.Errorf("no tier is configured, so there should be no tier note: %s", sys)
+	}
+
+	cfg.Model.Tiers = map[string]string{"sonnet": "m-standard"}
+	reqs, _ = runScript(t, cfg, textSteps("ok"))
+	if sys := systemText(reqs[0]); !strings.Contains(sys, "<model_tiers>") || !strings.Contains(sys, "- standard: everyday work") {
+		t.Errorf("the tier note should stay when the host replaces the prompt: %s", sys)
+	}
 }
 
 func TestOneMillionWindow(t *testing.T) {
