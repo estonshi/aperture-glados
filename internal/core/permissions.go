@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/provider"
@@ -19,8 +20,9 @@ type Agent struct {
 	*kernel.Agent
 	cfg *config.Config
 	*permissions
-	ws   *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
-	prov provider.Provider // 换模型、旁路提问换档时沿用
+	ws    *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
+	prov  provider.Provider // 换模型、旁路提问换档时沿用
+	noOff sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
 }
 
 type permissions struct {

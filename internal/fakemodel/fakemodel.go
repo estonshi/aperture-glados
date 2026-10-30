@@ -18,11 +18,13 @@ type Model struct {
 	requests []string
 }
 
-// Reply 是一次回复：Tool 非空时回一个工具调用，In 是它的 JSON 参数，否则回 Text。
+// Reply 是一次回复：Tool 非空时回一个工具调用，In 是它的 JSON 参数，否则回 Text；Reject 非空时回 400 和这句错误；Thinking 非空时先回一段思考。
 type Reply struct {
-	Text string
-	Tool string
-	In   string
+	Text     string
+	Tool     string
+	In       string
+	Reject   string
+	Thinking string
 }
 
 func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +50,13 @@ func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	n := len(f.requests)
 	f.mu.Unlock()
+	if rp.Reject != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": rp.Reject}})
+		w.Write(b)
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	ev := func(typ string, data any) {
@@ -56,17 +65,25 @@ func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": fmt.Sprintf("msg_%d", n), "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": []any{}, "usage": map[string]int{"input_tokens": 10, "output_tokens": 0}}})
 	stop := "end_turn"
+	idx := 0
+	if rp.Thinking != "" {
+		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking", "thinking": ""}})
+		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": rp.Thinking}})
+		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "signature_delta", "signature": "sig"}})
+		ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+		idx = 1
+	}
 	if rp.Tool != "" {
 		stop = "tool_use"
-		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d", n), "name": rp.Tool, "input": map[string]any{}}})
-		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": rp.In}})
+		ev("content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d", n), "name": rp.Tool, "input": map[string]any{}}})
+		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "input_json_delta", "partial_json": rp.In}})
 	} else {
-		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
+		ev("content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "text", "text": ""}})
 		for _, part := range strings.SplitAfter(rp.Text, " ") {
-			ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": part}})
+			ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "text_delta", "text": part}})
 		}
 	}
-	ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
 	ev("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}, "usage": map[string]int{"output_tokens": 5}})
 	ev("message_stop", map[string]any{"type": "message_stop"})
 }

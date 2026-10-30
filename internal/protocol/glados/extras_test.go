@@ -56,8 +56,8 @@ func TestTitleAndSuggestion(t *testing.T) {
 	for _, req := range model.Requests() {
 		switch {
 		case strings.Contains(req, "Write a title"):
-			if !strings.Contains(req, "fix hello please") || !strings.Contains(req, "done one") || strings.Contains(req, `"tools"`) {
-				t.Errorf("the title request should hold the first exchange and no tools: %s", req)
+			if !strings.Contains(req, "fix hello please") || !strings.Contains(req, "done one") || strings.Contains(req, `"tools"`) || !strings.Contains(req, `"disabled"`) {
+				t.Errorf("the title request should hold the first exchange, no tools and thinking off: %s", req)
 			}
 		case strings.Contains(req, "<suggestion-mode>"):
 			if !strings.Contains(req, "User: fix hello please") || !strings.Contains(req, "Assistant: done one") || strings.Contains(req, `"tools"`) {
@@ -95,4 +95,78 @@ func TestTitleAndSuggestion(t *testing.T) {
 			t.Error("a title was asked for again after resuming")
 		}
 	}
+}
+
+// 有的模型不接受关掉思考的参数：退到 low 再问一次。
+func TestSuggestionWithoutThinkingOff(t *testing.T) {
+	var asks atomic.Int32
+	model := &fakemodel.Model{
+		Replies: []fakemodel.Reply{{Text: "done"}},
+		Route: func(body string) (fakemodel.Reply, bool) {
+			switch {
+			case strings.Contains(body, "<suggestion-mode>"):
+				if asks.Add(1) == 1 {
+					if !strings.Contains(body, `"disabled"`) {
+						t.Errorf("the first suggestion request should turn thinking off: %s", body)
+					}
+					return fakemodel.Reply{Reject: "thinking cannot be disabled for this model"}, true
+				}
+				if strings.Contains(body, `"disabled"`) || !strings.Contains(body, `"low"`) {
+					t.Errorf("the retry should ask for low thinking: %s", body)
+				}
+				return fakemodel.Reply{Text: "go on"}, true
+			}
+			return titleRoute(body)
+		},
+	}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"promptSuggestions": true}})
+	if _, e := h.call("session/open", testOpen(t.TempDir(), t.TempDir(), srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "hi")
+	if ev := h.waitEvent("suggestion"); ev["text"] != "go on" || asks.Load() != 2 {
+		t.Errorf("suggestion %v after %d asks", ev, asks.Load())
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}
+
+// 收下关掉思考的参数却照样思考的模型，之后直接要 low。
+func TestThinkingOffIgnored(t *testing.T) {
+	var asks atomic.Int32
+	model := &fakemodel.Model{
+		Replies: []fakemodel.Reply{{Text: "done one"}, {Text: "done two"}},
+		Route: func(body string) (fakemodel.Reply, bool) {
+			if !strings.Contains(body, "<suggestion-mode>") {
+				return titleRoute(body)
+			}
+			if asks.Add(1) == 1 {
+				return fakemodel.Reply{Thinking: "let me think", Text: "next"}, true
+			}
+			if strings.Contains(body, `"disabled"`) || !strings.Contains(body, `"low"`) {
+				t.Errorf("after thinking anyway the model should be asked for low: %s", body)
+			}
+			return fakemodel.Reply{Text: "next again"}, true
+		},
+	}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"promptSuggestions": true}})
+	if _, e := h.call("session/open", testOpen(t.TempDir(), t.TempDir(), srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "hi")
+	if ev := h.waitEvent("suggestion"); ev["text"] != "next" {
+		t.Errorf("first suggestion %v", ev)
+	}
+	h.turn("u2", "more")
+	if ev := h.waitEvent("suggestion"); ev["text"] != "next again" {
+		t.Errorf("second suggestion %v", ev)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
 }

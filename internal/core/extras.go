@@ -19,7 +19,7 @@ import (
 // labelTitled 标记会话已经起过标题，恢复会话后不再起。
 const labelTitled = "titled"
 
-// Title 给会话起标题：用 haiku 档（没配就用主模型），只看第一句用户消息和第一条回复；起过的回空串。
+// Title 给会话起标题：用 haiku 档（没配就用主模型）、不思考，只看第一句用户消息和第一条回复；起过的回空串。
 func (a *Agent) Title(ctx context.Context, sess *kernel.Session) (string, error) {
 	if sess.Info().Labels[labelTitled] != "" {
 		return "", nil
@@ -41,7 +41,7 @@ func (a *Agent) Title(ctx context.Context, sess *kernel.Session) (string, error)
 	}
 	ref := a.miniRef(sess)
 	prompt := fmt.Sprintf(titlePrompt, clipRunes(user, 1000), clipRunes(reply, 1000))
-	out, err := complete(ctx, sess, ref, &provider.Request{Messages: []message.Message{humanText(prompt)}}, "title")
+	out, err := a.completeNoThinking(ctx, sess, ref, []message.Message{humanText(prompt)}, "title")
 	if err != nil {
 		return "", err
 	}
@@ -56,9 +56,7 @@ func (a *Agent) Title(ctx context.Context, sess *kernel.Session) (string, error)
 // Suggest 问用户接下来最可能发什么：用会话当前的模型，不带工具、不思考，对话整理成文字给它；模型没把握时回空串（2026-10-30 定）。
 func (a *Agent) Suggest(ctx context.Context, sess *kernel.Session) (string, error) {
 	prompt := "<conversation>\n" + transcript(sess.Messages(), 8000) + "\n</conversation>\n\n" + suggestionPrompt
-	req := &provider.Request{Messages: []message.Message{humanText(prompt)}, Params: ModelParams("off")}
-	req.Params.MaxOutputTokens = 200
-	out, err := complete(ctx, sess, sess.Model(), req, "suggestion")
+	out, err := a.completeNoThinking(ctx, sess, sess.Model(), []message.Message{humanText(prompt)}, "suggestion")
 	if err != nil {
 		return "", err
 	}
@@ -122,18 +120,44 @@ func callSummary(b *message.ToolCallBlock) string {
 	return name
 }
 
-// complete 发一次不进主循环的模型调用，取回复的文字，并把这次调用记进会话账本。
-func complete(ctx context.Context, sess *kernel.Session, ref provider.ModelRef, req *provider.Request, bucket string) (string, error) {
+// completeNoThinking 是不要思考的 complete（标题、预测用不着思考，2026-10-30 定）：先要关掉；接口拒收就退到 low，再拒才用模型默认；
+// 收下了照样思考的模型（glm-5.3）记进 noOff，之后直接要 low，免得按它默认的强度去想。
+func (a *Agent) completeNoThinking(ctx context.Context, sess *kernel.Session, ref provider.ModelRef, msgs []message.Message, bucket string) (string, error) {
+	effort := "off"
+	if _, ok := a.noOff.Load(ref.Model); ok {
+		effort = "low"
+	}
+	for {
+		out, thought, err := complete(ctx, sess, ref, &provider.Request{Messages: msgs, Params: ModelParams(effort)}, bucket)
+		var perr *provider.Error
+		if errors.As(err, &perr) && perr.Class == provider.ClassInvalidRequest && effort != "" {
+			if effort == "off" {
+				a.noOff.Store(ref.Model, true)
+				effort = "low"
+			} else {
+				effort = ""
+			}
+			continue
+		}
+		if err == nil && thought && effort == "off" {
+			a.noOff.Store(ref.Model, true)
+		}
+		return out, err
+	}
+}
+
+// complete 发一次不进主循环的模型调用，取回复的文字和它有没有思考，并把这次调用记进会话账本。
+func complete(ctx context.Context, sess *kernel.Session, ref provider.ModelRef, req *provider.Request, bucket string) (text string, thought bool, err error) {
 	req.Model = ref.Model
 	if req.Params.MaxOutputTokens == 0 {
-		req.Params.MaxOutputTokens = 4000
+		req.Params.MaxOutputTokens = 4000 // 有的模型（glm-5.3）关不掉思考，给小了只剩思考没有回答
 	}
 	call := kernel.ModelCall{API: string(ref.Provider.API()), Endpoint: ref.Provider.Endpoint(), Model: ref.Model, StartedAt: time.Now(), Outcome: "failed"}
 	defer func() { sess.RecordCalls(bucket, "", []kernel.ModelCall{call}) }()
 	var final *message.Message
 	for ev, err := range ref.Provider.Stream(ctx, req) {
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		switch ev.Kind {
 		case provider.SEStart:
@@ -146,10 +170,16 @@ func complete(ctx context.Context, sess *kernel.Session, ref provider.ModelRef, 
 		}
 	}
 	if final == nil {
-		return "", errors.New("the model returned no message")
+		return "", false, errors.New("the model returned no message")
 	}
 	call.Outcome = "committed"
-	return textOf(final.Content), nil
+	thought = call.Usage.ReasoningTokens > 0
+	for _, b := range final.Content {
+		if _, ok := b.(*message.ReasoningBlock); ok {
+			thought = true
+		}
+	}
+	return textOf(final.Content), thought, nil
 }
 
 func humanText(s string) message.Message {
