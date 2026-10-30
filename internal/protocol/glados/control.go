@@ -99,16 +99,20 @@ func (s *server) contextUsage(sess *potat.Session) (any, error) {
 	return map[string]any{"used": r.Used, "max": r.Window, "autoCompactAt": r.Threshold}, nil
 }
 
-func (s *server) info(sess *potat.Session) (any, error) {
+func (s *server) info(ctx context.Context, sess *potat.Session) (any, error) {
 	r := sess.Context()
 	parts := make([]part, len(r.Parts))
 	for i, p := range r.Parts {
 		parts[i] = part{Kind: p.Kind, Tokens: p.Tokens}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"context": map[string]any{"used": r.Used, "max": r.Window, "categories": categories(parts, r.Used, r.Window, r.Threshold)},
-		"mcp":     []any{}, // MCP 到 M6
-	}, nil
+		"mcp":     []any{}, // MCP 到 M6 第 2 批
+	}
+	if list := s.ag.Skills(ctx); len(list) > 0 {
+		out["skills"] = list
+	}
+	return out, nil
 }
 
 // rewind 照 App 的 RewindResult：自己把对话退好，不回 keepUpTo；文件退不了另写在 filesError，对话照样退。

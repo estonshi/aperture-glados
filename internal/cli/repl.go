@@ -50,6 +50,9 @@ func runREPL(ctx context.Context, cfg *config.Config, o Options, stdin io.Reader
 // repl 是交互模式的主体，测试换上假的终端。
 func repl(ctx context.Context, cfg *config.Config, o Options, rl lineReader, out, stderr io.Writer) int {
 	term := &terminal{in: rl, out: out}
+	if !cfg.Covered() && !term.trust(cfg, stderr) {
+		return 1
+	}
 	ag, err := potat.New(cfg, term)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
@@ -329,6 +332,28 @@ func pickLabels(s string, n int, multi bool, label func(int) string) string {
 }
 
 // pick 是 --resume 不带 id 时的会话列表。
+// trust 照 CC 在没信任过的目录启动时问一次：项目里的 settings 能放行工具、跑 hooks；不信任就退出。
+func (t *terminal) trust(cfg *config.Config, stderr io.Writer) bool {
+	fmt.Fprintf(t.out, "Do you trust the files in this folder?\n  %s\n%sGLaDOS will be able to read, edit and run files here, and the project's settings can allow tools and run hooks.%s\n  1. Yes, proceed\n  2. No, exit\n", cfg.ProjectRoot(), dim, reset)
+	defer t.in.SetPrompt(prompt)
+	for {
+		t.in.SetPrompt("Choose 1-2: ")
+		line, err := t.in.ReadLine()
+		if err != nil {
+			return false
+		}
+		switch strings.TrimSpace(line) {
+		case "1":
+			if err := cfg.Trust(); err != nil {
+				fmt.Fprintln(stderr, "glados: saving the trust:", err)
+			}
+			return true
+		case "2":
+			return false
+		}
+	}
+}
+
 func (t *terminal) pick(list []potat.SessionSummary) (string, error) {
 	list = list[:min(len(list), 20)]
 	fmt.Fprintln(t.out, "Resume which conversation?")

@@ -1,10 +1,13 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/estonshi/aperture-potatos/kernel"
@@ -20,9 +23,10 @@ type Agent struct {
 	*kernel.Agent
 	cfg *config.Config
 	*permissions
-	ws    *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
-	prov  provider.Provider // 换模型、旁路提问换档时沿用
-	noOff sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
+	ws     *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
+	prov   provider.Provider // 换模型、旁路提问换档时沿用
+	noOff  sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
+	skills []skillDir        // 会话信息面板列 skill 用
 }
 
 type permissions struct {
@@ -40,27 +44,34 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	for k, v := range policy.Env {
-		if err := os.Setenv(k, v); err != nil { // 代理被清空也要照做，Go 的 http 首次用代理时才读环境
-			return nil, nil, err
+	layered, warnings := perm.LoadSettings(settingsFiles(cfg), cfg.Workdir, cfg.Home)
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "glados: settings: %v\n", w)
+	}
+	for _, f := range layered.Untrusted {
+		fmt.Fprintf(os.Stderr, "glados: this workspace has not been trusted, so the allow rules and additional directories in %s are ignored\n", f)
+	}
+	// 托管的 env 最后设，压过各份 settings 的；代理被清空也要照做，Go 的 http 首次用代理时才读环境。
+	for _, env := range []map[string]string{layered.Env, policy.Env} {
+		for k, v := range env {
+			if err := os.Setenv(k, v); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	modeName := cfg.PermissionMode
-	if modeName == "" {
-		modeName = policy.DefaultMode
+	for _, d := range layered.Dirs {
+		if !slices.Contains(cfg.ExtraDirs, d) {
+			cfg.ExtraDirs = append(cfg.ExtraDirs, d) // settings 的 additionalDirectories 和 --add-dir 一样，工作区、Bash、skills 都要看到
+		}
 	}
-	if modeName == "" {
-		modeName = string(perm.Default)
-	}
-	mode, err := perm.ParseMode(modeName)
+	mode, err := perm.ParseMode(cmp.Or(cfg.PermissionMode, policy.DefaultMode, layered.DefaultMode, string(perm.Default)))
 	if err != nil {
 		return nil, nil, err
 	}
 	if mode == perm.Bypass && policy.DisableBypass {
 		return nil, nil, fmt.Errorf("bypassPermissions is disabled by your organization's policy")
 	}
-	home, _ := os.UserHomeDir()
-	base := perm.Base{Cwd: cfg.Workdir, Home: home, SettingsDir: cfg.ConfigDir}
+	base := perm.Base{Cwd: cfg.Workdir, Home: cfg.Home, SettingsDir: cfg.Workdir} // CLI 和运行期规则里的 / 路径照 CC 相对 cwd
 	modes := perm.NewModes()
 	modes.Roots = append([]string{cfg.Workdir}, cfg.ExtraDirs...)
 	modes.DisableBypass = policy.DisableBypass
@@ -70,23 +81,26 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: managed rule: %v\n", w)
 	}
-	settingsPath := filepath.Join(cfg.ConfigDir, "settings.json")
 	type ruleList struct {
 		source string
 		action kernel.RuleAction
 		rules  []string
+		dir    string
 	}
-	lists := []ruleList{{"user", kernel.RuleDeny, cfg.DenyRules}}
+	lists := []ruleList{{"user", kernel.RuleDeny, cfg.DenyRules, ""}}
 	if !policy.ManagedRulesOnly { // allowManagedPermissionRulesOnly：用户的放行规则和 settings.json 里的规则都不算数
-		allow, deny, ask, err := perm.UserRules(settingsPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "glados: ignoring the rules in %s: %v\n", settingsPath, err) // Claude Code 遇到读不懂的设置文件也是跳过
+		lists = append(lists, ruleList{"user", kernel.RuleAllow, cfg.AllowRules, ""})
+		for i, r := range layered.Rules {
+			lists = append(lists, ruleList{fmt.Sprintf("settings%d", i), r.Action, []string{r.Rule}, r.Dir})
 		}
-		lists = append(lists, ruleList{"user", kernel.RuleAllow, cfg.AllowRules}, ruleList{"settings", kernel.RuleDeny, deny}, ruleList{"settings", kernel.RuleAsk, ask}, ruleList{"settings", kernel.RuleAllow, allow})
 	}
 	for _, l := range lists {
 		for i, s := range l.rules {
-			parsed, err := perm.ParseRule(fmt.Sprintf("agent:%s:%s:%d", l.source, l.action, i), s, l.action, base)
+			b := base
+			if l.dir != "" {
+				b.SettingsDir = l.dir
+			}
+			parsed, err := perm.ParseRule(fmt.Sprintf("agent:%s:%s:%d", l.source, l.action, i), s, l.action, b)
 			if err != nil && l.action == kernel.RuleDeny {
 				return nil, nil, fmt.Errorf("deny rule: %w", err) // 拒绝规则读不懂就不启动，不能当它不存在
 			}
@@ -108,13 +122,14 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 	if len(rules) > 0 {
 		opts = append(opts, kernel.WithApprovalRules(rules...))
 	}
-	// 「以后都允许」默认照 Claude Code 写进用户设置，App 用 OnForever 换成存进它自己的 allowRules。
+	// 「以后都允许」默认照 Claude Code 写进项目本地的 settings，App 用 OnForever 换成存进它自己的 allowRules。
+	local := cfg.LocalSettingsPath()
 	broker.OnForever = func(_ string, rules []string) {
-		if err := perm.AddAllow(settingsPath, rules); err != nil {
-			fmt.Fprintf(os.Stderr, "glados: saving the rule to %s: %v\n", settingsPath, err)
+		if err := perm.AddAllow(local, rules); err != nil {
+			fmt.Fprintf(os.Stderr, "glados: saving the rule to %s: %v\n", local, err)
 		}
 	}
-	hooks, warnings := perm.NewHooks(policy, settingsPath, broker)
+	hooks, warnings := perm.NewHooks(policy, layered.Hooks, broker)
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: hooks: %v\n", w)
 	}
@@ -174,4 +189,26 @@ func (a *Agent) SetMode(sess *kernel.Session, mode string) error {
 		return err
 	}
 	return a.modes.Set(sess, m)
+}
+
+// settingsFiles 把配置来源转成 perm 要的样子：没信任的项目，共享 settings 和被 git 跟踪的本地 settings 照 CC 只认限制、不认放行。
+func settingsFiles(cfg *config.Config) []perm.SettingsFile {
+	var out []perm.SettingsFile
+	for _, f := range cfg.SettingsFiles() {
+		project := f.Scope != "user"
+		gated := project && !cfg.Trusted && (f.Scope == "project" || repoSupplied(cfg, f.Path))
+		out = append(out, perm.SettingsFile{Path: f.Path, Anchor: f.Anchor, Project: project, Gated: gated})
+	}
+	return out
+}
+
+// repoSupplied 是本地 settings 其实来自仓库：被 git 跟踪，或者所在目录是链接（照 CC）。
+func repoSupplied(cfg *config.Config, path string) bool {
+	if _, err := os.Stat(path); err != nil || cfg.RepoRoot == "" {
+		return false
+	}
+	if st, err := os.Lstat(filepath.Dir(path)); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	return exec.Command("git", "-C", cfg.RepoRoot, "ls-files", "--error-unmatch", "--", path).Run() == nil
 }

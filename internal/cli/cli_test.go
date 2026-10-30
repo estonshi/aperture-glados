@@ -27,6 +27,7 @@ func testConfig(t *testing.T, url, workdir, configDir string) *config.Config {
 		t.Fatal(err)
 	}
 	cfg.PolicyPaths = nil // 不读本机的公司策略
+	cfg.Trusted = true    // 启动时不问信任，TestTrustPrompt 单独测
 	return cfg
 }
 
@@ -226,5 +227,60 @@ func TestPrintInput(t *testing.T) {
 	defer w.Close()
 	if got, err := printInput("hi", r, &errOut); got != "hi" || err != nil || !strings.Contains(errOut.String(), "no stdin data received") {
 		t.Errorf("%q %v %q", got, err, errOut.String())
+	}
+}
+
+// 没信任过的目录启动时问一次：不信任就退出，信任了记下来，下次不再问。
+func TestTrustPrompt(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1", t.TempDir(), t.TempDir())
+	cfg.Trusted = false
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, answer := range []string{"2", "1"} {
+		term := &fakeTerminal{lines: make(chan string, 1)}
+		out := &screen{}
+		code := make(chan int, 1)
+		go func() { code <- repl(ctx, cfg, Options{}, term, out, out) }()
+		waitPrompt(t, term, "Choose 1-2: ")
+		term.lines <- answer
+		if answer == "1" {
+			out.waitFor(t, "/help for commands", 1)
+		}
+		close(term.lines)
+		if c := <-code; (c == 0) != (answer == "1") {
+			t.Fatalf("answer %s: exit code %d; screen:\n%s", answer, c, out.String())
+		}
+	}
+	again, err := config.Load(config.Flags{Workdir: cfg.Workdir, ConfigDir: cfg.ConfigDir}, func(string) string { return "" })
+	if err != nil || !again.Trusted {
+		t.Errorf("the trust was not saved: %v", err)
+	}
+}
+
+// -p 跑斜杠命令照 CC 也算一轮：/context 直接出结果；skill 的 /名字 要等它带出的那一轮答完。
+func TestPrintCommands(t *testing.T) {
+	model := &fakemodel.Model{Replies: []fakemodel.Reply{{Text: "desk is tidy"}, {Text: "no such command"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	skill := filepath.Join(work, ".glados", "skills", "tidy", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("---\ndescription: Tidy things up.\n---\nTidy $ARGUMENTS"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t, srv.URL, work, confDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, c := range [][2]string{{"/context", "Context:"}, {"/tidy the desk", "desk is tidy"}, {"/nope", "no such command"}} { // 认不出的 /xxx 是普通的一句话
+		prompt, want := c[0], c[1]
+		var out, errOut bytes.Buffer
+		if code := runPrint(ctx, cfg, Options{Print: true, Prompt: prompt}, strings.NewReader(""), &out, &errOut); code != 0 || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: code %d stdout %q stderr %q", prompt, code, out.String(), errOut.String())
+		}
+	}
+	if !strings.Contains(model.LastRequest(), "/nope") {
+		t.Errorf("the unknown command went to the model as text: %s", model.LastRequest())
 	}
 }

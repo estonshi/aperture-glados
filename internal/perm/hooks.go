@@ -55,9 +55,8 @@ type Hooks struct {
 	idle map[string]*time.Timer // 根会话 id → 等着发 idle_prompt 的计时器
 }
 
-// NewHooks 收集托管策略和用户 settings.json 里的 hook，托管的排前面；allowManagedHooksOnly 时只要托管的。
-// 用户的文件读不懂只给警告，托管策略读不懂在 LoadPolicy 就拒绝启动了。
-func NewHooks(p *Policy, settingsPath string, b *Broker) (*Hooks, []string) {
+// NewHooks 收集托管策略和各份 settings.json 里的 hook，托管的排前面；allowManagedHooksOnly 时只要托管的。
+func NewHooks(p *Policy, settings []HookSource, b *Broker) (*Hooks, []string) {
 	h := &Hooks{broker: b, events: map[string][]hookCmd{}, idle: map[string]*time.Timer{}}
 	var warnings []string
 	add := func(src string, hooks map[string][]json.RawMessage) {
@@ -76,19 +75,9 @@ func NewHooks(p *Policy, settingsPath string, b *Broker) (*Hooks, []string) {
 		}
 	}
 	add("managed settings", p.Hooks)
-	if !p.ManagedHooksOnly && settingsPath != "" {
-		raw, err := os.ReadFile(settingsPath)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			warnings = append(warnings, err.Error())
-		case len(bytes.TrimSpace(raw)) > 0:
-			s, err := parseSettings(settingsPath, raw)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("%s: %v", settingsPath, err))
-				break
-			}
-			add(settingsPath, s.Hooks)
+	if !p.ManagedHooksOnly {
+		for _, s := range settings {
+			add(s.Path, s.Hooks)
 		}
 	}
 	if len(h.events["Notification"]) > 0 {

@@ -97,7 +97,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 	case "session/contextUsage":
 		return s.contextUsage(sess)
 	case "session/info":
-		return s.info(sess)
+		return s.info(ctx, sess)
 	case "session/rewind":
 		return s.rewind(ctx, sess, params)
 	case "session/toBackground":
@@ -307,7 +307,7 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	ag.OnModeChange(func(mode string) { // 会话建好之后再挂：初始模式由 greet 的 config_options 报
 		s.emit(map[string]any{"type": "config_options", "models": []any{}, "efforts": []any{}, "mode": mode})
 	})
-	pm := newPump(s, uuids, sess.Tasks)
+	pm := newPump(s, uuids, sess.Tasks, sess.Prompted)
 	stop, err := sess.Subscribe(pm.handle, true) // 先订阅再回结果，宿主随后发的消息的事件才不会漏
 	if err != nil {
 		closeAgent(ag)

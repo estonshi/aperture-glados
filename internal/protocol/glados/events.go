@@ -29,6 +29,7 @@ type pump struct {
 	cancelHint context.CancelFunc // 还没回来的下一句预测，新的一轮开始时取消
 
 	listTasks func() []potat.TaskInfo
+	prompted  func(commandID string) bool
 	tasksMu   sync.Mutex
 	lastTasks string          // 上次发的任务列表，没变就不再发
 	listed    map[string]bool // 列过的后台任务；前台调用的任务结束不发 task_done
@@ -37,8 +38,8 @@ type pump struct {
 	calls map[string]chan struct{} // 工具调用 id → tool_call 发出去后关闭，审批要排在它后面
 }
 
-func newPump(s *server, uuids *uuidMap, listTasks func() []potat.TaskInfo) *pump {
-	return &pump{s: s, uuids: uuids, listTasks: listTasks, streamed: map[string]bool{}, plans: map[string]bool{}, calls: map[string]chan struct{}{}, listed: map[string]bool{}}
+func newPump(s *server, uuids *uuidMap, listTasks func() []potat.TaskInfo, prompted func(string) bool) *pump {
+	return &pump{s: s, uuids: uuids, listTasks: listTasks, prompted: prompted, streamed: map[string]bool{}, plans: map[string]bool{}, calls: map[string]chan struct{}{}, listed: map[string]bool{}}
 }
 
 func (p *pump) handle(ev potat.Event) {
@@ -249,7 +250,7 @@ func (p *pump) command(d *potat.CommandCompleted) {
 	} else if d.Text != "" {
 		p.s.emit(map[string]any{"type": "text_delta", "text": d.Text})
 	}
-	if !p.running {
+	if !p.running && !p.prompted(d.CommandID) { // 带提示词的命令接着跑一轮，done 等那一轮结束再发
 		p.s.emit(map[string]any{"type": "done", "stopReason": stop})
 	}
 }

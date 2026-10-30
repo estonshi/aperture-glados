@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/estonshi/aperture-potatos/ext/memory"
+	"github.com/estonshi/aperture-potatos/ext/skills"
 	"github.com/estonshi/aperture-potatos/ext/subagent"
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/provider"
@@ -20,7 +22,7 @@ import (
 	"github.com/estonshi/aperture-glados/internal/tools/web"
 )
 
-// Build 装配 agent；extra 排在最后。skills / memory / MCP 在 M6 加。
+// Build 装配 agent；extra 排在最后。MCP 在 M6 第 2 批加。
 func Build(cfg *config.Config, extra ...kernel.Option) (*Agent, error) {
 	p, err := NewProvider(cfg.Model)
 	if err != nil {
@@ -54,8 +56,22 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		return nil, err
 	}
 
+	mem := newMemStore(cfg)
+	exts := []kernel.Extension{
+		subagent.New(subagentOptions(cfg, p)),
+		memory.New(memory.Options{Instructions: instructionFiles{cfg}, Store: mem, ScopeFunc: mem.scope}),
+	}
+	sd := skillDirs(cfg) // 在 newPermissions 之后：settings 的 additionalDirectories 也带 skills
+	if len(sd) > 0 {
+		srcs := make([]skills.Source, len(sd))
+		for i, d := range sd {
+			srcs[i] = d.src
+		}
+		exts = append(exts, skills.New(skills.Options{Sources: []skills.Source{skills.Merge(srcs...)}}))
+	}
+
 	opts := []kernel.Option{
-		std.Defaults(std.With(subagent.New(subagentOptions(cfg, p)))),
+		std.Defaults(std.With(exts...)),
 		kernel.WithModel(provider.ModelRef{Provider: p, Model: cfg.Model.Name, Params: ModelParams(cfg.Model.Effort)}),
 		kernel.WithStore(st),
 		kernel.WithStorePolicy(kernel.StoreStrict), // 落盘失败就让这一轮失败，不然 Resume 回来的会话会缺内容
@@ -85,7 +101,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p}, nil
+	return &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd}, nil
 }
 
 // miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。

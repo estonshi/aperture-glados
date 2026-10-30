@@ -57,6 +57,16 @@ func writeSettings(t *testing.T, body string) string {
 	return p
 }
 
+// fileHooks 读一份 settings.json 里的 hooks。
+func fileHooks(t *testing.T, path string) []HookSource {
+	t.Helper()
+	l, w := LoadSettings([]SettingsFile{{Path: path}}, "", "")
+	if len(w) > 0 {
+		t.Fatal(w)
+	}
+	return l.Hooks
+}
+
 func TestNewHooks(t *testing.T) {
 	policy := &Policy{Hooks: map[string][]json.RawMessage{
 		"PreToolUse":   {json.RawMessage(`{"matcher":"*","hooks":[{"type":"command","command":"managed","timeout":150}]}`)},
@@ -67,7 +77,7 @@ func TestNewHooks(t *testing.T) {
 		"PermissionRequest":[{"hooks":[{"type":"command","command":"x"}]}],
 		"Stop":[{"matcher":"ignored","hooks":[{"type":"command","command":"stop"}]}]}}`)
 	b := &Broker{}
-	h, warnings := NewHooks(policy, user, b)
+	h, warnings := NewHooks(policy, fileHooks(t, user), b)
 	pre := h.events["PreToolUse"]
 	if len(pre) != 2 || pre[0].command != "managed" || pre[1].command != "user" || pre[0].timeout != 150*time.Second || pre[1].timeout != 600*time.Second {
 		t.Fatalf("PreToolUse hooks: %+v", pre)
@@ -86,11 +96,8 @@ func TestNewHooks(t *testing.T) {
 	}
 
 	policy.ManagedHooksOnly = true
-	if h, _ := NewHooks(policy, user, &Broker{}); len(h.events["PreToolUse"]) != 1 || len(h.events["Stop"]) != 0 {
+	if h, _ := NewHooks(policy, fileHooks(t, user), &Broker{}); len(h.events["PreToolUse"]) != 1 || len(h.events["Stop"]) != 0 {
 		t.Errorf("allowManagedHooksOnly must drop the user's hooks: %+v", h.events)
-	}
-	if _, w := NewHooks(&Policy{}, writeSettings(t, "{"), &Broker{}); len(w) != 1 {
-		t.Errorf("a broken user file is a warning: %q", w)
 	}
 }
 
@@ -106,7 +113,7 @@ func testHooks(t *testing.T, hooks map[string]string) (*Hooks, *Broker, string) 
 	raw, _ := json.Marshal(map[string]any{"hooks": cfg})
 	modes := NewModes()
 	b := &Broker{Modes: modes, Base: Base{Cwd: dir}, SessionsDir: filepath.Join(dir, "store")}
-	h, w := NewHooks(&Policy{}, writeSettings(t, string(raw)), b)
+	h, w := NewHooks(&Policy{}, fileHooks(t, writeSettings(t, string(raw))), b)
 	if len(w) > 0 {
 		t.Fatal(w)
 	}

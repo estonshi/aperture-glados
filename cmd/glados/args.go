@@ -83,7 +83,7 @@ var argSpecs = []argSpec{
 	{[]string{"--cwd"}, valueArg, "<dir>", "working directory (default: the current directory)", func(o *options, v []string) error { o.flags.Workdir = v[0]; return nil }},
 	{[]string{"--config-dir"}, valueArg, "<dir>", "config directory (default: ~/.config/glados)", func(o *options, v []string) error { o.flags.ConfigDir = v[0]; return nil }},
 	{[]string{"--enable-bash"}, boolArg, "", "let the model run shell commands (no sandbox yet)", func(o *options, _ []string) error { o.flags.EnableBash = true; return nil }},
-	{[]string{"--claude-code-policy"}, boolArg, "", "also enforce Claude Code's managed settings (rules, env, hooks), not only GLaDOS's own", func(o *options, _ []string) error {
+	{[]string{"--claude-code-policy"}, boolArg, "", "also enforce Claude Code's managed settings and read its configuration (~/.claude, .claude/, CLAUDE.md); GLaDOS's own wins on conflicts", func(o *options, _ []string) error {
 		o.flags.ClaudeCodePolicy = true
 		return nil
 	}},

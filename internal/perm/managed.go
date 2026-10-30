@@ -41,6 +41,7 @@ type settings struct {
 		Allow                        []string `json:"allow"`
 		Ask                          []string `json:"ask"`
 		DefaultMode                  string   `json:"defaultMode"`
+		AdditionalDirectories        []string `json:"additionalDirectories"`
 		DisableBypassPermissionsMode string   `json:"disableBypassPermissionsMode"`
 	} `json:"permissions"`
 	DisableBypassPermissionsMode    string                       `json:"disableBypassPermissionsMode"` // 老位置，两处都认

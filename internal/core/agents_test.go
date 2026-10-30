@@ -316,3 +316,42 @@ func TestSubagentHooks(t *testing.T) {
 		t.Errorf("hooks fired: %s", got)
 	}
 }
+
+// toolResults 是一个请求里各工具调用的结果，「结果: 文本」。
+func toolResults(req *provider.Request) map[string]string {
+	out := map[string]string{}
+	for _, m := range req.Messages {
+		for _, b := range m.Content {
+			if r, ok := b.(*message.ToolResultBlock); ok {
+				out[r.CallID] = string(r.Outcome) + ": " + (message.Message{Content: r.Content}).Text()
+			}
+		}
+	}
+	return out
+}
+
+// 项目的 .glados/settings.json：deny 不管信不信任都算，放行规则要项目被信任才算（照 CC）；用户级里 glados 的写在配置目录。
+func TestProjectSettingsTrust(t *testing.T) {
+	for _, trusted := range []bool{false, true} {
+		cfg := testConfig(t)
+		cfg.Trusted = trusted
+		dir := filepath.Join(cfg.Workdir, ".glados")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"permissions":{"allow":["Write"],"deny":["Glob"]}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reqs, _ := runScript(t, cfg,
+			toolCallSteps("w1", "Write", `{"file_path":"made.txt","content":"x"}`),
+			toolCallSteps("g1", "Glob", `{"pattern":"*"}`),
+			textSteps("done"))
+		res := toolResults(reqs[2])
+		if strings.HasPrefix(res["w1"], "success") != trusted {
+			t.Errorf("trusted=%v: Write %q", trusted, res["w1"])
+		}
+		if !strings.HasPrefix(res["g1"], "denied") {
+			t.Errorf("trusted=%v: the project's deny must hold: %q", trusted, res["g1"])
+		}
+	}
+}

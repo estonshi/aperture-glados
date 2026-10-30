@@ -29,6 +29,12 @@ type Config struct {
 	EnableBash   bool   // 独立 CLI 默认关，没有沙箱前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
 
 	ExtraDirs      []string // --add-dir：文件工具也能碰的额外目录，绝对路径
+	ClaudeCompat   bool     // --claude-code-policy：除了公司策略，也完整读 Claude Code 的配置（dev-docs/reminders.md 第 17 条）
+	Home           string
+	ClaudeDir      string   // CC 的用户配置目录：CLAUDE_CONFIG_DIR，没设就是 ~/.claude
+	claudeDirSet   bool     // 设了 CLAUDE_CONFIG_DIR 时 CC 的 .claude.json 在它里面
+	RepoRoot       string   // cwd 所在的 git 仓库根，不在仓库里为空
+	Trusted        bool     // 项目根信任过：项目 settings 的放行规则和额外目录才生效（照 CC）
 	PolicyPaths    []string // 公司托管设置的位置；只由 Load 按平台和 --claude-code-policy 填（§6.7），测试置空
 	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
 	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
@@ -62,7 +68,7 @@ type Flags struct {
 	SessionID string
 
 	EnableBash       bool
-	ClaudeCodePolicy bool // 也读 Claude Code 的托管设置（权限、env、hook 全部），默认只读 glados 自己的
+	ClaudeCodePolicy bool // 也读 Claude Code 的托管设置（权限、env、hook 全部）和它的全部配置，默认只读 glados 自己的
 
 	AddDirs         []string
 	PermissionMode  string
@@ -110,6 +116,13 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		cfg.ConfigDir = filepath.Join(home, ".config", "glados")
 	}
 	cfg.PolicyPaths = PolicyPaths(runtime.GOOS, home, f.ClaudeCodePolicy)
+	cfg.ClaudeCompat, cfg.Home = f.ClaudeCodePolicy, home
+	cfg.ClaudeDir = getenv("CLAUDE_CONFIG_DIR")
+	if cfg.claudeDirSet = cfg.ClaudeDir != ""; !cfg.claudeDirSet {
+		cfg.ClaudeDir = filepath.Join(home, ".claude")
+	}
+	cfg.RepoRoot = repoRoot(cfg.Workdir)
+	cfg.Trusted = cfg.trustedExact(cfg.ProjectRoot())
 
 	switch cfg.Model.API {
 	case APIAnthropic:

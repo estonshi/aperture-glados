@@ -3,7 +3,9 @@ package potat
 import (
 	"context"
 	"iter"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/estonshi/aperture-potatos/event"
@@ -95,8 +97,15 @@ func (a *Agent) OnForever(fn func(rules []string)) {
 // Announcements 是公司托管设置里的公告，前端在会话开始时展示。
 func (a *Agent) Announcements() []string { return a.ag.Announcements() }
 
+// SkillInfo 是会话信息面板里的一个 skill。
+type SkillInfo = core.SkillInfo
+
+// Skills 列出这次能用的 skill。
+func (a *Agent) Skills(ctx context.Context) []SkillInfo { return a.ag.Skills(ctx) }
+
 type Session struct {
-	s *kernel.Session
+	s    *kernel.Session
+	cmds sync.Map // 斜杠命令的 id → 回执，Prompted 用
 }
 
 func (s *Session) ID() string { return s.s.Info().SessionID }
@@ -137,7 +146,22 @@ func (s *Session) SendInput(in Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if strings.HasPrefix(in.Text, "/") {
+		s.cmds.Store(r.InputID(), r)
+	}
 	return r.InputID(), nil
+}
+
+// Prompted 是这条命令跑完带出了一轮（skill 这类带提示词的命令）；命令完成的事件先于那一轮发出，前端据此先不结束。
+func (s *Session) Prompted(commandID string) bool {
+	v, ok := s.cmds.LoadAndDelete(commandID)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // 回执紧跟着命令完成的事件就有结果
+	defer cancel()
+	res, err := v.(*kernel.Receipt).Wait(ctx)
+	return err == nil && res.Command != nil && res.Command.Prompt != nil
 }
 
 // Interrupt 停掉正在跑的一轮，排队的输入留着；没在跑时返回 false。
@@ -202,6 +226,10 @@ func (s *Session) Close(ctx context.Context) error { return s.s.Close(ctx) }
 // RunCancelable 给 -p 用：提前结束迭代或 ctx 取消会停掉这一轮；REPL 和 stdio 不用它（dev-docs/07-cli.md §7.1）。
 func (s *Session) RunCancelable(ctx context.Context, text string) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
+		if s.isCommand(text) {
+			s.runCommand(ctx, text, yield)
+			return
+		}
 		for ev, err := range s.s.RunCancelable(ctx, kernel.Text(text)) {
 			if err != nil {
 				yield(Event{}, err)
@@ -210,6 +238,95 @@ func (s *Session) RunCancelable(ctx context.Context, text string) iter.Seq2[Even
 			if !yield(fromEvent(ev), nil) {
 				return
 			}
+		}
+	}
+}
+
+// isCommand 照内核的认法：/ 后面到空白为止是注册过的命令名或别名；认不出的 /xxx 内核当普通的一句话。
+func (s *Session) isCommand(text string) bool {
+	rest, ok := strings.CutPrefix(text, "/")
+	if !ok {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.Join(strings.Fields(rest), " "), " ")
+	for _, c := range s.s.Commands() {
+		if c.Name == name || slices.Contains(c.Aliases, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// runCommand 照 CC 把 -p 的斜杠命令当一轮跑完：只出结果的命令补一个 command 结局，带提示词的命令（skill 这类）接着跑它带出的那一轮。
+func (s *Session) runCommand(ctx context.Context, text string, yield func(Event, error) bool) {
+	ch := make(chan event.Event, 64)
+	sub, err := s.s.Subscribe(ch, kernel.WithMaxDepth(0)) // 先订阅再发，命令完成后紧跟的那条输入不会漏
+	if err != nil {
+		yield(Event{}, err)
+		return
+	}
+	defer sub.Unsubscribe()
+	r, err := s.s.Send(kernel.Text(text))
+	if err != nil {
+		yield(Event{}, err)
+		return
+	}
+	var promptID, turnID string
+	prompted, settled := false, false
+	defer func() {
+		switch {
+		case settled:
+		case turnID != "":
+			s.s.InterruptTurn(turnID, "run canceled")
+		case promptID != "":
+			_ = s.s.Withdraw(promptID)
+		}
+	}()
+	for {
+		var ev event.Event
+		select {
+		case ev = <-ch:
+		case <-sub.Done():
+			yield(Event{}, sub.Err())
+			return
+		case <-ctx.Done():
+			yield(Event{}, context.Cause(ctx))
+			return
+		}
+		switch d := ev.Data.(type) {
+		case *event.CommandCompleted:
+			if d.CommandID != r.InputID() {
+				continue
+			}
+			if !yield(fromEvent(ev), nil) {
+				return
+			}
+			res, err := r.Wait(ctx)
+			if prompted = err == nil && res.Command != nil && res.Command.Prompt != nil; !prompted {
+				settled = true
+				yield(Event{Data: &TurnCompleted{Outcome: OutcomeCommand}}, nil)
+				return
+			}
+			continue
+		case *event.InputAccepted:
+			if prompted && promptID == "" && d.Origin.Kind == message.OriginCommand {
+				promptID = d.InputID
+			}
+			continue
+		case *event.TurnStarted:
+			if promptID != "" && turnID == "" && slices.Contains(d.InputIDs, promptID) {
+				turnID = d.TurnID
+			}
+		}
+		if turnID == "" || ev.TurnID != turnID {
+			continue
+		}
+		if !yield(fromEvent(ev), nil) {
+			return
+		}
+		if d, ok := ev.Data.(*event.TurnCompleted); ok && d.TurnID == turnID {
+			settled = true
+			return
 		}
 	}
 }
