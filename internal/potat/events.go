@@ -79,6 +79,7 @@ type MessageCompleted struct {
 	Content    []Block `json:"content,omitempty"`
 	StopReason string  `json:"stop_reason,omitempty"`
 	Partial    bool    `json:"partial"`
+	Copy       bool    `json:"copy,omitempty"` // 回滚、压缩开新 epoch 时把留下的行复制一遍，内容以前已经给过前端
 }
 
 // MessageDiscarded 表示已渲染的增量要清掉（重试或拒答）。
@@ -238,7 +239,7 @@ func fromPayload(p event.Payload) any {
 		return &MessageDelta{MessageID: d.MessageID, BlockIndex: d.BlockIndex, Channel: d.Channel, Text: d.Text}
 	case *event.MessageCompleted:
 		m := d.Message
-		return &MessageCompleted{MessageID: m.ID, Role: string(m.Role), Content: fromContent(m.Content), StopReason: m.StopReason, Partial: d.Partial}
+		return &MessageCompleted{MessageID: m.ID, Role: string(m.Role), Content: fromContent(m.Content), StopReason: m.StopReason, Partial: d.Partial, Copy: m.CopyOf != ""}
 	case *event.MessageDiscarded:
 		return &MessageDiscarded{MessageID: d.MessageID, Reason: d.Reason}
 	case *event.ReasoningDelta:

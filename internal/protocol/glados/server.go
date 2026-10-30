@@ -45,6 +45,7 @@ type server struct {
 	asker *asker
 
 	mu         sync.Mutex
+	sendMu     sync.Mutex      // 见 send：发消息和 pump 查消息 id 对应关系之间的先后
 	raw        bool            // initialize 要了 rawEvents：另发 potatos/event
 	suggest    bool            // 一轮结束后预测下一句（App 的 promptSuggestions）
 	bg         context.Context // 标题、预测这些后台调用用它，关会话时取消
@@ -178,6 +179,7 @@ type openParams struct {
 	SystemPrompt   string            `json:"systemPrompt"`
 	Suggestions    *bool             `json:"promptSuggestions"` // 盖过 initialize 里的
 	McpConfig      string            `json:"mcpConfig"`
+	McpServers     []json.RawMessage `json:"mcpServers"` // App 的 CreateSessionOptions 直接给数组，M6 再接
 	PluginPaths    []string          `json:"pluginPaths"`
 	Subagents      []json.RawMessage `json:"subagents"`
 	Resume         *struct {
@@ -252,8 +254,8 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	if opened {
 		return nil, stdio.Errorf(stdio.CodeInvalidRequest, "a session is already open; start another process for another session")
 	}
-	if p.Resume != nil && len(p.Resume.At) > 0 || p.Fork != nil && len(p.Fork.UpTo) > 0 {
-		return nil, stdio.Errorf(stdio.CodeUnsupported, "GLaDOS only cuts before a user message: use fork.before") // 和 App 现在一样，GLaDOS 只认 before
+	if p.Resume != nil && len(p.Resume.At) > 0 {
+		return nil, stdio.Errorf(stdio.CodeUnsupported, "resume.at is not supported: GLaDOS rewinds in place") // 回滚不回 keepUpTo，App 不会带 resumeAt 来
 	}
 	cfg, err := p.config(s.opt)
 	if err != nil {
@@ -272,20 +274,10 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	switch {
 	case p.Fork != nil:
 		from = p.Fork.SessionID
-		at := ""
-		if len(p.Fork.Before) > 0 {
-			if err := json.Unmarshal(p.Fork.Before, &before); err != nil {
-				closeAgent(ag)
-				return nil, stdio.Errorf(stdio.CodeInvalidParams, "fork.before: %v", err)
-			}
-			src, err := loadUUIDs(cfg.SessionsDir(), from, "")
-			if err == nil {
-				at, _, _ = src.find(before)
-			}
-			if at == "" {
-				closeAgent(ag)
-				return nil, stdio.Errorf(stdio.CodeInvalidParams, "no message %s in session %s", before, from)
-			}
+		var at string
+		if before, at, err = forkCut(cfg.SessionsDir(), from, p.Fork.Before, p.Fork.UpTo); err != nil {
+			closeAgent(ag)
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
 		}
 		sess, err = ag.ResumeFork(ctx, from, at)
 	case p.Resume != nil:
@@ -356,7 +348,7 @@ func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session,
 	for _, a := range ag.Announcements() {
 		s.emit(map[string]any{"type": "notice", "source": "policy", "kind": "announcement", "text": a})
 	}
-	if p.McpConfig != "" || len(p.PluginPaths) > 0 || len(p.Subagents) > 0 {
+	if p.McpConfig != "" || len(p.McpServers) > 0 || len(p.PluginPaths) > 0 || len(p.Subagents) > 0 {
 		s.notice("unsupported", "MCP servers, plugins and custom subagents are not supported yet; they were ignored.")
 	}
 }
@@ -384,6 +376,12 @@ func (s *server) send(sess *potat.Session, params json.RawMessage) (any, error) 
 		}
 		in.Images = append(in.Images, potat.Image{MediaType: img.MimeType, Data: data})
 	}
+	// 锚点先发、对应关系记好之前不让 pump 查：立即执行的命令可能先出结果，App 收到锚点前会吞掉 done；轮次开始也可能先于对应关系落盘。
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	if p.MessageID != "" {
+		s.emit(map[string]any{"type": "user_anchor", "messageId": p.MessageID})
+	}
 	id, err := sess.SendInput(in)
 	if err != nil {
 		return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
@@ -392,7 +390,6 @@ func (s *server) send(sess *potat.Session, params json.RawMessage) (any, error) 
 		if err := s.uuids.add(id, p.MessageID); err != nil {
 			return nil, err
 		}
-		s.emit(map[string]any{"type": "user_anchor", "messageId": p.MessageID})
 	}
 	return struct{}{}, nil
 }
@@ -441,4 +438,37 @@ func closeAgent(ag *potat.Agent) {
 	if err := ag.Close(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "glados: close:", err) // stdout 只能有协议帧
 	}
+}
+
+// forkCut 把 fork 的截点换成「截在哪条消息之前」：before 就是这条消息；upTo 是留下这一整轮，截在它后面那条消息之前，
+// 后面没有就整段复制（App 对 GLaDOS 传 upTo，本地事件留到这一轮的回复为止）；upTo 为 null 是第一条消息之前。
+func forkCut(dir, from string, beforeRaw, upToRaw json.RawMessage) (before, inputID string, err error) {
+	if len(beforeRaw) == 0 && len(upToRaw) == 0 {
+		return "", "", nil
+	}
+	src, err := loadUUIDs(dir, from, "")
+	if err != nil {
+		return "", "", err
+	}
+	if len(beforeRaw) > 0 {
+		if err := json.Unmarshal(beforeRaw, &before); err != nil {
+			return "", "", fmt.Errorf("fork.before: %v", err)
+		}
+	} else {
+		var upTo *string
+		if err := json.Unmarshal(upToRaw, &upTo); err != nil {
+			return "", "", fmt.Errorf("fork.upTo: %v", err)
+		}
+		var ok bool
+		if before, ok = src.next(upTo); !ok {
+			return "", "", fmt.Errorf("no message %s in session %s", *upTo, from)
+		}
+	}
+	if before == "" {
+		return "", "", nil
+	}
+	if inputID, _, ok := src.find(before); ok {
+		return before, inputID, nil
+	}
+	return "", "", fmt.Errorf("no message %s in session %s", before, from)
 }

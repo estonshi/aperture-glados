@@ -133,7 +133,7 @@ func (p *pump) handle(ev potat.Event) {
 			p.s.emit(map[string]any{"type": "thinking", "text": d.Text})
 		}
 	case *potat.MessageCompleted:
-		if d.Role == "assistant" && !p.streamed[d.MessageID] {
+		if d.Role == "assistant" && !d.Copy && !p.streamed[d.MessageID] {
 			for _, b := range d.Content {
 				if b.Type == "text" && b.Text != "" {
 					p.s.emit(map[string]any{"type": "text_delta", "text": b.Text})
@@ -142,7 +142,9 @@ func (p *pump) handle(ev potat.Event) {
 		}
 		delete(p.streamed, d.MessageID)
 	case *potat.UsageUpdated:
-		p.ctx = d.Context
+		if d.Context.UsedTokens > 0 {
+			p.ctx = d.Context // 一次模型调用还没出字就被打断时报的是 0，不能拿它盖掉上一次的占用
+		}
 	case *potat.ModelAnomaly:
 		p.s.emit(map[string]any{"type": "anomaly", "messageId": d.MessageID, "blockIndex": d.BlockIndex, "channel": d.Channel, "kind": d.Kind, "offset": d.Offset})
 	case *potat.CommandCompleted:
@@ -160,6 +162,8 @@ func (p *pump) handle(ev potat.Event) {
 
 // read 发 message_read：这几条消息真的送进了模型（turn.started 或轮中插话）。
 func (p *pump) read(inputIDs []string) {
+	p.s.sendMu.Lock() // 等 send 把对应关系记好
+	p.s.sendMu.Unlock()
 	for _, id := range inputIDs {
 		if uuid, ok := p.uuids.uuid(id); ok {
 			p.s.emit(map[string]any{"type": "message_read", "messageId": uuid})

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/estonshi/aperture-glados/internal/fakemodel"
 )
@@ -108,9 +109,17 @@ func TestSessionControls(t *testing.T) {
 	if got, _ := os.ReadFile(a); string(got) != "world\n" {
 		t.Errorf("a dry run changed a.txt: %q", got)
 	}
+	mark := len(h.events)
 	res, e = h.call("session/rewind", map[string]any{"at": map[string]any{"before": "u2"}})
 	if e != nil || res["ok"] != true {
 		t.Fatalf("rewind %v %v", res, e)
+	}
+	time.Sleep(100 * time.Millisecond)
+	h.call("session/contextUsage", map[string]any{}) // 把回滚时发出的事件都收进来
+	for _, ev := range h.events[mark:] {
+		if ev["type"] == "text_delta" {
+			t.Errorf("the rewind republished kept text as new output: %v", ev) // 回滚把留下的行复制进新 epoch，不能再当新回复发
+		}
 	}
 	if _, err := os.Stat(b); !os.IsNotExist(err) {
 		t.Errorf("b.txt should be gone: %v", err)
@@ -157,6 +166,31 @@ func TestSessionControls(t *testing.T) {
 	}
 	h2.call("session/close", map[string]any{})
 	<-h2.done
+
+	// upTo 是 App 对 GLaDOS 的写法：留下那一整轮。u1 那轮之后是 u3，所以和 before u3 一样；最后一轮之后就是整段复制。
+	for _, c := range []struct {
+		upTo     string
+		hasU3    bool
+		lastWord string
+	}{{"u1", false, "forked one"}, {"u3", true, "forked two"}} {
+		model.Replies = append(model.Replies, fakemodel.Reply{Text: c.lastWord})
+		h3 := startHost(t, env)
+		if _, e := h3.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"fork": map[string]any{"sessionId": sid, "upTo": c.upTo}})); e != nil {
+			t.Fatalf("fork upTo %s: %v", c.upTo, e)
+		}
+		h3.turn("f-"+c.upTo, "go on")
+		if req := model.LastRequest(); strings.Contains(req, "anything else?") != c.hasU3 || !strings.Contains(req, "done one") {
+			t.Errorf("fork upTo %s: %s", c.upTo, req)
+		}
+		h3.call("session/close", map[string]any{})
+		<-h3.done
+	}
+	h4 := startHost(t, env)
+	if _, e := h4.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"fork": map[string]any{"sessionId": sid, "upTo": "nope"}})); e == nil {
+		t.Error("forking up to an unknown message should fail")
+	}
+	h4.in.Close()
+	<-h4.done
 }
 
 func TestSideQuestion(t *testing.T) {

@@ -53,7 +53,7 @@ func (r *renderer) handle(ev potat.Event) {
 			r.add(fmt.Sprintf("%s/%d", d.MessageID, d.BlockIndex), d.Text)
 		}
 	case *potat.MessageCompleted:
-		if d.Role == "assistant" {
+		if d.Role == "assistant" && !d.Copy {
 			r.complete(d)
 		}
 	case *potat.MessageDiscarded:

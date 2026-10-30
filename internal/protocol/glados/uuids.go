@@ -99,3 +99,20 @@ func (m *uuidMap) cut(uuid string) error {
 	m.entries = m.entries[:i]
 	return m.save()
 }
+
+// next 是 uuid 后面那条消息的 uuid，uuid 为 nil 时是第一条；后面没有消息时回空串，找不到 uuid 时 ok 为 false。
+func (m *uuidMap) next(uuid *string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := 0
+	if uuid != nil {
+		if i = slices.IndexFunc(m.entries, func(e uuidEntry) bool { return e.UUID == *uuid }); i < 0 {
+			return "", false
+		}
+		i++
+	}
+	if i >= len(m.entries) {
+		return "", true
+	}
+	return m.entries[i].UUID, true
+}

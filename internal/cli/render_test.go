@@ -45,6 +45,12 @@ func TestRenderer(t *testing.T) {
 	}
 
 	out.Reset()
+	ev(&potat.MessageCompleted{MessageID: "m9", Role: "assistant", Copy: true, Content: []potat.Block{{Type: "text", Text: "kept from before\n"}}})
+	if out.Len() != 0 {
+		t.Errorf("a copied line was printed again: %q", out.String()) // 回滚把留下的行复制进新 epoch
+	}
+
+	out.Reset()
 	ev(&potat.MessageDelta{MessageID: "m3", Channel: "text", Text: "draft\n"})
 	ev(&potat.MessageDiscarded{MessageID: "m3", Reason: "retry"})
 	if !strings.Contains(out.String(), "discarded") {

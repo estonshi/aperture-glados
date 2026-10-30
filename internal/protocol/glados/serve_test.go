@@ -183,8 +183,15 @@ func TestSendApproveToolDone(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(work, "a.txt")); string(b) != "world\n" {
 		t.Errorf("file is %q", b)
 	}
+	mark := len(h.events)
 	if _, e := h.call("session/send", map[string]any{"messageId": "u2", "text": "/help"}); e != nil {
 		t.Fatalf("send /help: %v", e)
+	}
+	for len(h.events) <= mark {
+		h.next()
+	}
+	if h.events[mark]["type"] != "user_anchor" {
+		t.Errorf("an immediate command's output came before its user_anchor: %v (App drops done until the anchor)", h.events[mark:])
 	}
 	for ev := h.waitEvent("text_delta"); !strings.Contains(ev["text"].(string), "/compact"); ev = h.waitEvent("text_delta") {
 	}
