@@ -1,9 +1,11 @@
 package core
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/estonshi/aperture-potatos/ext/mcp"
 	"github.com/estonshi/aperture-potatos/ext/memory"
 	"github.com/estonshi/aperture-potatos/ext/skills"
 	"github.com/estonshi/aperture-potatos/ext/subagent"
@@ -22,7 +24,7 @@ import (
 	"github.com/estonshi/aperture-glados/internal/tools/web"
 )
 
-// Build 装配 agent；extra 排在最后。MCP 在 M6 第 2 批加。
+// Build 装配 agent；extra 排在最后。
 func Build(cfg *config.Config, extra ...kernel.Option) (*Agent, error) {
 	p, err := NewProvider(cfg.Model)
 	if err != nil {
@@ -56,6 +58,10 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		return nil, err
 	}
 
+	mcpServers, mcpSt, warnings := mcpSetup(cfg, perms, newTokenStore(cfg))
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "glados: mcp: %s\n", w)
+	}
 	mem := newMemStore(cfg)
 	exts := []kernel.Extension{
 		subagent.New(subagentOptions(cfg, p)),
@@ -69,13 +75,16 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		}
 		exts = append(exts, skills.New(skills.Options{Sources: []skills.Source{skills.Merge(srcs...)}}))
 	}
+	if len(mcpServers) > 0 {
+		exts = append(exts, mcp.New(mcpOptions(cfg, mcpServers))) // agent 级：子 agent 也能用（dev-docs/reminders.md 第 18 条）
+	}
 
 	opts := []kernel.Option{
 		std.Defaults(std.With(exts...)),
 		kernel.WithModel(provider.ModelRef{Provider: p, Model: cfg.Model.Name, Params: ModelParams(cfg.Model.Effort)}),
 		kernel.WithStore(st),
 		kernel.WithStorePolicy(kernel.StoreStrict), // 落盘失败就让这一轮失败，不然 Resume 回来的会话会缺内容
-		kernel.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+		kernel.WithLogger(slog.New(mcpLogHandler{slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), mcpSt})),
 		kernel.WithLimits(kernel.Limits{MaxSteps: 200}),
 		kernel.WithTool(fs.Read(ws)),
 		kernel.WithTool(fs.Write(ws)),
@@ -88,6 +97,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		kernel.WithTool(web.Fetch(miniModel(cfg, p), nil)),
 		kernel.WithTool(web.Search()),
 		ws.PromptHook(),
+		kernel.WithCommand(mcpCommand(cfg, mcpSt)),
 	}
 	if cfg.EnableBash {
 		sh := shell.NewManager(cfg.Workdir, cfg.ExtraDirs...)
@@ -101,7 +111,14 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd}, nil
+	mcpSt.started.Store(true)
+	a := &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd, mcp: mcpSt}
+	if len(mcpServers) > 0 {
+		if err := a.watchMCP(); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 // miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。

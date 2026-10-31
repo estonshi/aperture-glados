@@ -200,25 +200,7 @@ func (c *Config) readTrust() []string {
 
 // trustedExact 看这个目录本身信任过没有；兼容时 CC 在 .claude.json 里记的也算。
 func (c *Config) trustedExact(dir string) bool {
-	if slices.Contains(c.readTrust(), dir) {
-		return true
-	}
-	if !c.ClaudeCompat {
-		return false
-	}
-	b, err := os.ReadFile(c.claudeJSON())
-	if err != nil {
-		return false
-	}
-	var doc struct {
-		Projects map[string]struct {
-			Accepted bool `json:"hasTrustDialogAccepted"`
-		} `json:"projects"`
-	}
-	if json.Unmarshal(b, &doc) != nil {
-		return false
-	}
-	return doc.Projects[dir].Accepted
+	return slices.Contains(c.readTrust(), dir) || c.ClaudeCompat && c.readClaudeJSON().Projects[dir].Accepted
 }
 
 // claudeJSON 是 CC 的 .claude.json：设了 CLAUDE_CONFIG_DIR 时在它里面，否则在 home 下。

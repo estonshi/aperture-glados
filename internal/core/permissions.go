@@ -27,14 +27,16 @@ type Agent struct {
 	prov   provider.Provider // 换模型、旁路提问换档时沿用
 	noOff  sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
 	skills []skillDir        // 会话信息面板列 skill 用
+	mcp    *mcpState
 }
 
 type permissions struct {
-	broker *perm.Broker
-	modes  *perm.Modes
-	mode   perm.Mode
-	policy *perm.Policy
-	rules  []kernel.ApprovalRule // agent 级规则：托管的、用户的
+	broker  *perm.Broker
+	modes   *perm.Modes
+	mode    perm.Mode
+	policy  *perm.Policy
+	layered *perm.Layered         // MCP 要它的白名单、黑名单和项目放行
+	rules   []kernel.ApprovalRule // agent 级规则：托管的、用户的
 }
 
 // newPermissions 把配置里的模式和规则串变成 Broker、模式管理和 agent 级规则（dev-docs/06-permissions.md §6.1、§6.3）。
@@ -137,7 +139,7 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 		hooks.Env = []string{"ANTHROPIC_BASE_URL=" + cfg.Model.BaseURL} // --base-url 给的地址进程环境里没有，云枢 hook 要看它（§6.7）
 	}
 	opts = append(opts, hooks.Options()...)
-	return &permissions{broker: broker, modes: modes, mode: mode, policy: policy, rules: rules}, opts, nil
+	return &permissions{broker: broker, modes: modes, mode: mode, policy: policy, layered: layered, rules: rules}, opts, nil
 }
 
 // Announcements 是托管设置里的公司公告，会话开始时给前端看。

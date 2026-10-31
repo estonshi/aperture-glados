@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/estonshi/aperture-potatos/event"
+	"github.com/estonshi/aperture-potatos/ext/mcp"
 	"github.com/estonshi/aperture-potatos/message"
 
 	"github.com/estonshi/aperture-glados/internal/tools/compat"
@@ -155,6 +156,13 @@ type CommandCompleted struct {
 	Error     string          `json:"error,omitempty"`
 }
 
+// MCPServerChanged 是一个 MCP server 的连接状态变了：connecting / ready / failed / closed。
+type MCPServerChanged struct {
+	Server string `json:"server"`
+	State  string `json:"state"`
+	Tools  int    `json:"tools"`
+}
+
 // ModelRetry 是调模型失败、等一会重试。
 type ModelRetry struct {
 	Attempt    int    `json:"attempt"`
@@ -277,6 +285,8 @@ func fromPayload(p event.Payload) any {
 		return &ModelAnomaly{MessageID: d.MessageID, BlockIndex: d.BlockIndex, Channel: d.Channel, Kind: d.Kind, Offset: d.Offset}
 	case *event.Error:
 		return &Error{Code: d.Code, Message: d.Message, Fatal: d.Fatal}
+	case *mcp.ServerStatusEvent:
+		return &MCPServerChanged{Server: d.Server, State: d.State, Tools: d.Tools}
 	}
 	return nil
 }

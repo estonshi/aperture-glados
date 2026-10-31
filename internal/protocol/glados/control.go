@@ -107,7 +107,7 @@ func (s *server) info(ctx context.Context, sess *potat.Session) (any, error) {
 	}
 	out := map[string]any{
 		"context": map[string]any{"used": r.Used, "max": r.Window, "categories": categories(parts, r.Used, r.Window, r.Threshold)},
-		"mcp":     []any{}, // MCP 到 M6 第 2 批
+		"mcp":     s.ag.MCP(sess),
 	}
 	if list := s.ag.Skills(ctx); len(list) > 0 {
 		out["skills"] = list

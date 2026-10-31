@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -179,7 +180,7 @@ type openParams struct {
 	SystemPrompt   string            `json:"systemPrompt"`
 	Suggestions    *bool             `json:"promptSuggestions"` // 盖过 initialize 里的
 	McpConfig      string            `json:"mcpConfig"`
-	McpServers     []json.RawMessage `json:"mcpServers"` // App 的 CreateSessionOptions 直接给数组，M6 再接
+	McpServers     []json.RawMessage `json:"mcpServers"` // App 的 CreateSessionOptions 直接给数组
 	PluginPaths    []string          `json:"pluginPaths"`
 	Subagents      []json.RawMessage `json:"subagents"`
 	Resume         *struct {
@@ -207,6 +208,16 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 		f.PermissionMode = p.PermissionMode
 	}
 	f.AllowedTools = append(f.AllowedTools, p.AllowRules...)
+	if len(p.McpServers) > 0 {
+		raw, err := appMCP(p.McpServers)
+		if err != nil {
+			return nil, err
+		}
+		f.MCPConfigs = append(slices.Clone(f.MCPConfigs), raw) // 和 --mcp-config 一样排在所有配置文件前面
+	}
+	if p.McpConfig != "" {
+		f.MCPConfigs = append(slices.Clone(f.MCPConfigs), p.McpConfig)
+	}
 	if pr := p.Provider; pr != nil {
 		f.API = first(pr.API, f.API)
 		f.BaseURL = first(pr.BaseURL, f.BaseURL)
@@ -234,6 +245,30 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 		cfg.Model.Tiers[tier] = strings.TrimSuffix(m, "[1m]")
 	}
 	return cfg, nil
+}
+
+// appMCP 把 App 的 McpServerConfig 数组转成 --mcp-config 认的 JSON；同名的留第一个。
+func appMCP(list []json.RawMessage) (string, error) {
+	servers := map[string]any{}
+	for _, raw := range list {
+		var m struct {
+			Transport string            `json:"transport"`
+			Name      string            `json:"name"`
+			Command   string            `json:"command"`
+			Args      []string          `json:"args"`
+			Env       map[string]string `json:"env"`
+			URL       string            `json:"url"`
+			Headers   map[string]string `json:"headers"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return "", stdio.Errorf(stdio.CodeInvalidParams, "mcpServers: %v", err)
+		}
+		if _, dup := servers[m.Name]; !dup {
+			servers[m.Name] = map[string]any{"type": m.Transport, "command": m.Command, "args": m.Args, "env": m.Env, "url": m.URL, "headers": m.Headers}
+		}
+	}
+	b, err := json.Marshal(map[string]any{"mcpServers": servers})
+	return string(b), err
 }
 
 func first(a, b string) string {
@@ -327,6 +362,23 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 // greet 在回了 session/open 之后补发会话信息，App 拿到 sessionId 才开始读事件。
 func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session, p *openParams) {
 	s.emit(map[string]any{"type": "session", "sessionId": sess.ID(), "model": cfg.Model.Name, "cwd": cfg.Workdir})
+	s.emitCommands(sess)
+	s.emit(map[string]any{"type": "capabilities", "caps": capabilities()})
+	opts := map[string]any{"type": "config_options", "models": []any{}, "efforts": efforts, "modes": modes, "mode": ag.Mode(sess), "model": cfg.Model.Name}
+	if cfg.Model.Effort != "" {
+		opts["effort"] = cfg.Model.Effort
+	}
+	s.emit(opts)
+	for _, a := range ag.Announcements() {
+		s.emit(map[string]any{"type": "notice", "source": "policy", "kind": "announcement", "text": a})
+	}
+	if len(p.PluginPaths) > 0 || len(p.Subagents) > 0 {
+		s.notice("unsupported", "Plugins and custom subagents are not supported yet; they were ignored.")
+	}
+}
+
+// emitCommands 发命令列表；MCP server 连上后它的 prompts 才注册成命令，要再发一次。
+func (s *server) emitCommands(sess *potat.Session) {
 	var cmds []map[string]any
 	for _, c := range sess.Commands() {
 		cmd := map[string]any{"name": c.Name}
@@ -339,18 +391,6 @@ func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session,
 		cmds = append(cmds, cmd)
 	}
 	s.emit(map[string]any{"type": "commands", "commands": cmds})
-	s.emit(map[string]any{"type": "capabilities", "caps": capabilities()})
-	opts := map[string]any{"type": "config_options", "models": []any{}, "efforts": efforts, "modes": modes, "mode": ag.Mode(sess), "model": cfg.Model.Name}
-	if cfg.Model.Effort != "" {
-		opts["effort"] = cfg.Model.Effort
-	}
-	s.emit(opts)
-	for _, a := range ag.Announcements() {
-		s.emit(map[string]any{"type": "notice", "source": "policy", "kind": "announcement", "text": a})
-	}
-	if p.McpConfig != "" || len(p.McpServers) > 0 || len(p.PluginPaths) > 0 || len(p.Subagents) > 0 {
-		s.notice("unsupported", "MCP servers, plugins and custom subagents are not supported yet; they were ignored.")
-	}
 }
 
 type sendParams struct {

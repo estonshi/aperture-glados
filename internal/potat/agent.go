@@ -22,11 +22,30 @@ type Agent struct {
 	ag *core.Agent
 }
 
+// MCPApprover 是能在启动时问人的前端（REPL）：项目里的 MCP server 照 CC 用之前问一次，回 yes / all / no；-p 和 serve 不问。
+type MCPApprover interface {
+	ApproveMCP(name, source string) (string, error)
+}
+
 // New 的 asker 为 nil 时没人能批，要审批的调用一律拒绝，和 Claude Code 的 -p 一样。
 func New(cfg *config.Config, asker Asker) (*Agent, error) { return newAgent(cfg, asker) }
 
 // newAgent 的 extra 只给测试换模型用。
 func newAgent(cfg *config.Config, asker Asker, extra ...kernel.Option) (*Agent, error) {
+	if ap, ok := asker.(MCPApprover); ok {
+		for _, s := range core.PendingProjectMCP(cfg) {
+			choice, err := ap.ApproveMCP(s.Name, s.Source)
+			if err != nil {
+				return nil, err
+			}
+			if err := core.RecordProjectMCP(cfg, s.Name, choice); err != nil {
+				return nil, err
+			}
+			if choice == "all" {
+				break
+			}
+		}
+	}
 	ag, err := core.Build(cfg, extra...)
 	if err != nil {
 		return nil, err
@@ -473,4 +492,36 @@ func (a *Agent) Title(ctx context.Context, sess *Session) (string, error) {
 // Suggest 预测用户的下一句；模型没把握时回空串。
 func (a *Agent) Suggest(ctx context.Context, sess *Session) (string, error) {
 	return a.ag.Suggest(ctx, sess.s)
+}
+
+// MCPStatus 是一个 MCP server 的状态。
+type MCPStatus = core.MCPStatus
+
+// MCP 是这个会话看到的各 MCP server 的状态。
+func (a *Agent) MCP(sess *Session) []MCPStatus { return a.ag.MCP(sess.s) }
+
+// MCPLogin 走浏览器给一个 MCP server 登录，token 存进配置目录。
+func MCPLogin(ctx context.Context, cfg *config.Config, s config.MCPServer) error {
+	return core.MCPLogin(ctx, cfg, s)
+}
+
+// MCPLogout 删掉这个 server 的登录凭据；没登录过回 false。
+func MCPLogout(cfg *config.Config, name string) (bool, error) { return core.MCPLogout(cfg, name) }
+
+// FindMCP 按名字找配置里的 MCP server。
+func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) { return core.FindMCP(cfg, name) }
+
+// MCPList 照 claude mcp list 把各 server 连一遍看状态：和会话一样装配，连完就关。
+func MCPList(ctx context.Context, cfg *config.Config) ([]MCPStatus, error) {
+	ag, err := core.Build(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = ag.Close(context.WithoutCancel(ctx)) }()
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sess.Close(context.WithoutCancel(ctx)) }()
+	return ag.MCP(sess), nil
 }

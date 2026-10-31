@@ -1,0 +1,208 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"sort"
+)
+
+// MCPServer 是一个 MCP server 的配置，字段照 CC 的 .mcp.json（dev-docs/reminders.md 第 18 条）。
+type MCPServer struct {
+	Name    string            `json:"-"`
+	Type    string            `json:"type"` // stdio / http / sse / ws
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	OAuth   *MCPOAuth         `json:"oauth,omitempty"`
+	Timeout int               `json:"timeout,omitempty"` // 一次调用的超时，毫秒
+	Scope   string            `json:"-"`                 // dynamic / managed / project / user / local：项目级的要放行，托管的不过白名单
+	Source  string            `json:"-"`
+}
+
+// MCPOAuth 是 CC 配置里的 oauth 段：预先注册的客户端和固定的回调端口。
+type MCPOAuth struct {
+	ClientID     string `json:"clientId,omitempty"`
+	CallbackPort int    `json:"callbackPort,omitempty"`
+	Scopes       string `json:"scopes,omitempty"`
+}
+
+// ParseMCPConfig 读 {"mcpServers": {...}} 这种文件，照 CC 展开变量、清洗名字；有问题的条目跳过并告警，别的照常用。
+func ParseMCPConfig(raw []byte, scope, source string) ([]MCPServer, []string) {
+	var doc struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, []string{fmt.Sprintf("%s: %v", source, err)}
+	}
+	return parseMCPServers(doc.MCPServers, scope, source)
+}
+
+func parseMCPServers(entries map[string]json.RawMessage, scope, source string) ([]MCPServer, []string) {
+	var out []MCPServer
+	var warnings []string
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, raw := range names {
+		s := MCPServer{Scope: scope, Source: source}
+		if err := json.Unmarshal(entries[raw], &s); err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: mcp server %q: %v", source, raw, err))
+			continue
+		}
+		s.Name = SanitizeMCPName(raw)
+		if len(s.Name) > 64 {
+			warnings = append(warnings, fmt.Sprintf("%s: mcp server %q: the name is longer than 64 characters", source, raw))
+			continue
+		}
+		switch s.Type {
+		case "":
+			if s.URL != "" {
+				warnings = append(warnings, fmt.Sprintf("%s: mcp server %q has a url but no type", source, raw)) // CC 把没写 type 的当 stdio，这样的条目是配置错
+				continue
+			}
+			s.Type = "stdio"
+		case "streamable-http":
+			s.Type = "http"
+		}
+		if (s.Type == "stdio") != (s.Command != "") {
+			warnings = append(warnings, fmt.Sprintf("%s: mcp server %q: a %s server needs %s", source, raw, s.Type, map[bool]string{true: "a command", false: "a url"}[s.Type == "stdio"]))
+			continue
+		}
+		s.expand()
+		out = append(out, s)
+	}
+	return out, warnings
+}
+
+var mcpNameBad = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// SanitizeMCPName 照 CC 把 [A-Za-z0-9_-] 以外的字符换成 _，保留大小写。
+func SanitizeMCPName(name string) string { return mcpNameBad.ReplaceAllString(name, "_") }
+
+// credentialVars 照 CC：远程 server 的 url 和 headers 里引用这些变量一律当空，项目文件拿不到模型的凭据。
+var credentialVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"}
+
+var varRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
+
+// expandVars 照 CC：${VAR} 和 ${VAR:-default}；没设又没默认值的原样留着，设成空串的算设了。
+func expandVars(s string, remote bool) string {
+	return varRef.ReplaceAllStringFunc(s, func(m string) string {
+		sub := varRef.FindStringSubmatch(m)
+		if remote && slices.Contains(credentialVars, sub[1]) {
+			return ""
+		}
+		if v, ok := os.LookupEnv(sub[1]); ok {
+			return v
+		}
+		if sub[2] != "" {
+			return sub[3]
+		}
+		return m
+	})
+}
+
+func (s *MCPServer) expand() {
+	remote := s.Type != "stdio"
+	s.Command = expandVars(s.Command, false)
+	for i, a := range s.Args {
+		s.Args[i] = expandVars(a, false)
+	}
+	for k, v := range s.Env {
+		s.Env[k] = expandVars(v, false)
+	}
+	s.URL = expandVars(s.URL, remote)
+	for k, v := range s.Headers {
+		s.Headers[k] = expandVars(v, remote)
+	}
+}
+
+// MCPServers 按优先级合起各处的 MCP 配置，同名的用排前面那条：dynamic 是 --mcp-config 和 App 给的，strict 时只用它们。
+func (c *Config) MCPServers(dynamic []MCPServer, strict bool) ([]MCPServer, []string) {
+	all := slices.Clone(dynamic)
+	var warnings []string
+	add := func(path, scope string) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		list, w := ParseMCPConfig(raw, scope, path)
+		all, warnings = append(all, list...), append(warnings, w...)
+	}
+	if !strict {
+		for _, d := range c.ProjectDirs() {
+			add(filepath.Join(d, ".glados", "mcp.json"), "project")
+		}
+		add(filepath.Join(c.ConfigDir, "mcp.json"), "user")
+		if c.ClaudeCompat {
+			doc := c.readClaudeJSON()
+			for _, key := range []string{c.Workdir, c.ProjectRoot()} {
+				list, w := parseMCPServers(doc.Projects[key].MCPServers, "local", c.claudeJSON())
+				all, warnings = append(all, list...), append(warnings, w...)
+			}
+			for _, d := range c.ProjectDirs() {
+				add(filepath.Join(d, ".mcp.json"), "project")
+			}
+			list, w := parseMCPServers(doc.MCPServers, "user", c.claudeJSON())
+			all, warnings = append(all, list...), append(warnings, w...)
+		}
+	}
+	var out []MCPServer
+	seen := map[string]bool{}
+	for _, s := range all {
+		if !seen[s.Name] {
+			seen[s.Name] = true
+			out = append(out, s)
+		}
+	}
+	return out, warnings
+}
+
+// ManagedMCPFiles 是公司托管的 managed-mcp.json：glados 自己的一直读，CC 的兼容时读；有一份在，MCP 就只用托管的。
+func (c *Config) ManagedMCPFiles() []string {
+	var out []string
+	switch runtime.GOOS {
+	case "darwin":
+		out = []string{"/Library/Application Support/GLaDOS/managed-mcp.json"}
+	case "linux":
+		out = []string{"/etc/glados/managed-mcp.json"}
+	case "windows":
+		out = []string{`C:\Program Files\GLaDOS\managed-mcp.json`}
+	}
+	if d := managedClaudeDir(runtime.GOOS); c.ClaudeCompat && d != "" {
+		out = append(out, filepath.Join(d, "managed-mcp.json"))
+	}
+	return out
+}
+
+type claudeJSONDoc struct {
+	MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	Projects   map[string]struct {
+		Accepted   bool                       `json:"hasTrustDialogAccepted"`
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	} `json:"projects"`
+}
+
+func (c *Config) readClaudeJSON() claudeJSONDoc {
+	var doc claudeJSONDoc
+	if b, err := os.ReadFile(c.claudeJSON()); err == nil {
+		_ = json.Unmarshal(b, &doc) // 读不懂就当没有，CC 自己会报
+	}
+	return doc
+}
+
+// MCPCommand 是 stdio server 的命令和参数，公司策略的 serverCommand 按它比。
+func (s MCPServer) MCPCommand() []string {
+	if s.Type != "stdio" {
+		return nil
+	}
+	return append([]string{s.Command}, s.Args...)
+}

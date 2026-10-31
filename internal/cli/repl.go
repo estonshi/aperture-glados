@@ -354,6 +354,22 @@ func (t *terminal) trust(cfg *config.Config, stderr io.Writer) bool {
 	}
 }
 
+// ApproveMCP 照 CC 在用项目里的 MCP server 之前问一次，选择记进项目本地的 settings。
+func (t *terminal) ApproveMCP(name, source string) (string, error) {
+	fmt.Fprintf(t.out, "New MCP server found in %s: %s\n  1. Use this and all future MCP servers in this project\n  2. Use this MCP server\n  3. Continue without using this MCP server\n", source, name)
+	defer t.in.SetPrompt(prompt)
+	for {
+		t.in.SetPrompt("Choose 1-3: ")
+		line, err := t.in.ReadLine()
+		if err != nil {
+			return "", errors.New("no answer for the MCP server " + name)
+		}
+		if c, ok := map[string]string{"1": "all", "2": "yes", "3": "no"}[strings.TrimSpace(line)]; ok {
+			return c, nil
+		}
+	}
+}
+
 func (t *terminal) pick(list []potat.SessionSummary) (string, error) {
 	list = list[:min(len(list), 20)]
 	fmt.Fprintln(t.out, "Resume which conversation?")

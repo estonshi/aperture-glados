@@ -26,6 +26,10 @@ type Policy struct {
 	Env              map[string]string            // 并入进程环境，代理被清空也要照做
 	Hooks            map[string][]json.RawMessage // Claude Code 格式的 hook 组，桥接在第 5 批
 	Announcements    []string
+
+	MCP        MCPLists                   // allowedMcpServers / deniedMcpServers
+	MCPOnly    bool                       // allowManagedMcpServersOnly：只认托管的白名单
+	ManagedMCP map[string]json.RawMessage // managedMcpServers：公司给每个人的远程 server
 }
 
 // PolicyRule 带着规则所在文件的目录，/ 开头的路径相对它。
@@ -50,6 +54,14 @@ type settings struct {
 	Env                             map[string]string            `json:"env"`
 	Hooks                           map[string][]json.RawMessage `json:"hooks"`
 	CompanyAnnouncements            []string                     `json:"companyAnnouncements"`
+
+	AllowedMcpServers          *[]MCPRule                 `json:"allowedMcpServers"` // 没设和设成空表不一样：空表是一个都不许
+	DeniedMcpServers           []MCPRule                  `json:"deniedMcpServers"`
+	AllowManagedMcpServersOnly bool                       `json:"allowManagedMcpServersOnly"`
+	ManagedMcpServers          map[string]json.RawMessage `json:"managedMcpServers"`
+	EnableAllProjectMcpServers bool                       `json:"enableAllProjectMcpServers"`
+	EnabledMcpjsonServers      []string                   `json:"enabledMcpjsonServers"`
+	DisabledMcpjsonServers     []string                   `json:"disabledMcpjsonServers"`
 }
 
 // LoadPolicy 依次读这些文件，不存在的跳过；存在却读不懂就报错，调用方不能当没有策略继续跑（fail closed）。
@@ -120,6 +132,16 @@ func (p *Policy) merge(path string, s settings) {
 		p.Hooks[ev] = append(p.Hooks[ev], groups...)
 	}
 	p.Announcements = append(p.Announcements, s.CompanyAnnouncements...)
+	p.MCP.add(s)
+	p.MCPOnly = p.MCPOnly || s.AllowManagedMcpServersOnly
+	for name, raw := range s.ManagedMcpServers {
+		if p.ManagedMCP == nil {
+			p.ManagedMCP = map[string]json.RawMessage{}
+		}
+		if _, ok := p.ManagedMCP[name]; !ok {
+			p.ManagedMCP[name] = raw
+		}
+	}
 }
 
 // policyReason 是托管规则拒绝时给模型看的理由，改之前先跟用户讨论（dev-docs/reminders.md 第 1 条）。

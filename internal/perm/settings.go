@@ -35,6 +35,11 @@ type Layered struct {
 	DefaultMode string
 	Dirs        []string
 	Untrusted   []string // 有放行规则或额外目录、却因为没信任而没生效的文件
+
+	MCP         MCPLists // 各层的 MCP 白名单、黑名单合在一起
+	MCPEnabled  []string // 项目里放行了的 MCP server
+	MCPDisabled []string
+	MCPAll      bool // enableAllProjectMcpServers
 }
 
 // LoadSettings 读各份 settings.json，不存在的跳过；读不懂的照 CC 跳过并警告。cwd、home 给额外目录展开相对路径和 ~。
@@ -81,6 +86,12 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 		if len(s.Hooks) > 0 {
 			l.Hooks = append(l.Hooks, HookSource{f.Path, s.Hooks})
 		}
+		l.MCP.add(s)
+		l.MCPDisabled = append(l.MCPDisabled, s.DisabledMcpjsonServers...)
+		if !f.Gated { // 克隆来的仓库不能自己放行自己的 server（照 CC），禁用照算
+			l.MCPEnabled = append(l.MCPEnabled, s.EnabledMcpjsonServers...)
+			l.MCPAll = l.MCPAll || s.EnableAllProjectMcpServers
+		}
 		for k, v := range s.Env {
 			if _, ok := l.Env[k]; !ok {
 				l.Env[k] = v
@@ -111,6 +122,41 @@ func expandDir(d, cwd, home string) string {
 
 // AddAllow 把「以后都允许」的规则串并进项目本地 settings.json 的 permissions.allow，文件里别的字段原样保留。
 func AddAllow(path string, rules []string) error {
+	return editSettings(path, func(doc map[string]any) {
+		perms, _ := doc["permissions"].(map[string]any)
+		if perms == nil {
+			perms = map[string]any{}
+		}
+		perms["allow"], doc["permissions"] = appendNew(perms["allow"], rules), perms
+	})
+}
+
+// ApproveProjectMCP 照 CC 记下对项目里 MCP server 的选择：yes 记进 enabledMcpjsonServers，all 是 enableAllProjectMcpServers，no 记进 disabledMcpjsonServers。
+func ApproveProjectMCP(path, name, choice string) error {
+	return editSettings(path, func(doc map[string]any) {
+		switch choice {
+		case "all":
+			doc["enableAllProjectMcpServers"] = true
+		case "yes":
+			doc["enabledMcpjsonServers"] = appendNew(doc["enabledMcpjsonServers"], []string{name})
+		default:
+			doc["disabledMcpjsonServers"] = appendNew(doc["disabledMcpjsonServers"], []string{name})
+		}
+	})
+}
+
+func appendNew(list any, add []string) []any {
+	out, _ := list.([]any)
+	for _, v := range add {
+		if !slices.Contains(out, any(v)) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// editSettings 读改写一份 settings.json，别的字段原样保留；读不懂就不写，免得把用户的文件覆盖掉。
+func editSettings(path string, fn func(doc map[string]any)) error {
 	fileMu.Lock()
 	defer fileMu.Unlock()
 	doc := map[string]any{}
@@ -121,20 +167,10 @@ func AddAllow(path string, rules []string) error {
 		return err
 	case len(bytes.TrimSpace(raw)) > 0:
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return err // 读不懂就不写，免得把用户的文件覆盖掉
+			return err
 		}
 	}
-	perms, _ := doc["permissions"].(map[string]any)
-	if perms == nil {
-		perms = map[string]any{}
-	}
-	allow, _ := perms["allow"].([]any)
-	for _, r := range rules {
-		if !slices.Contains(allow, any(r)) {
-			allow = append(allow, r)
-		}
-	}
-	perms["allow"], doc["permissions"] = allow, perms
+	fn(doc)
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err

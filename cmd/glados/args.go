@@ -78,6 +78,11 @@ var argSpecs = []argSpec{
 		o.flags.AddDirs = append(o.flags.AddDirs, v...)
 		return nil
 	}},
+	{[]string{"--mcp-config"}, variadicArg, "<configs...>", "load MCP servers from JSON files or strings", func(o *options, v []string) error {
+		o.flags.MCPConfigs = append(o.flags.MCPConfigs, v...)
+		return nil
+	}},
+	{[]string{"--strict-mcp-config"}, boolArg, "", "only use the MCP servers from --mcp-config", func(o *options, _ []string) error { o.flags.StrictMCP = true; return nil }},
 	{[]string{"--api"}, valueArg, "<api>", "anthropic.messages (default), openai.chat or openai.responses", func(o *options, v []string) error { o.flags.API = v[0]; return nil }},
 	{[]string{"--base-url"}, valueArg, "<url>", "API base URL, e.g. a gateway", func(o *options, v []string) error { o.flags.BaseURL = v[0]; return nil }},
 	{[]string{"--cwd"}, valueArg, "<dir>", "working directory (default: the current directory)", func(o *options, v []string) error { o.flags.Workdir = v[0]; return nil }},
@@ -191,5 +196,5 @@ func usage(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  %-40s %s\n", left, s.help)
 	}
-	fmt.Fprint(w, "\nCommands:\n  serve --stdio                            run for a host over JSON-RPC on stdin / stdout\n  version                                  print the version\n")
+	fmt.Fprint(w, "\nCommands:\n  serve --stdio                            run for a host over JSON-RPC on stdin / stdout\n  mcp login|logout <name>, mcp list        sign in to an MCP server, sign out, or check the configured servers\n  version                                  print the version\n")
 }

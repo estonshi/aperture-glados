@@ -150,6 +150,13 @@ func (p *pump) handle(ev potat.Event) {
 		p.s.emit(map[string]any{"type": "anomaly", "messageId": d.MessageID, "blockIndex": d.BlockIndex, "channel": d.Channel, "kind": d.Kind, "offset": d.Offset})
 	case *potat.CommandCompleted:
 		p.command(d)
+	case *potat.MCPServerChanged:
+		p.s.mu.Lock()
+		sess := p.s.sess
+		p.s.mu.Unlock()
+		if d.State == "ready" && sess != nil {
+			p.s.emitCommands(sess)
+		}
 	case *potat.Error:
 		p.s.emit(map[string]any{"type": "error", "message": d.Message, "code": d.Code})
 	case *potat.TurnCompleted:

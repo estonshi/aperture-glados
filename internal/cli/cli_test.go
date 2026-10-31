@@ -284,3 +284,39 @@ func TestPrintCommands(t *testing.T) {
 		t.Errorf("the unknown command went to the model as text: %s", model.LastRequest())
 	}
 }
+
+// 项目里的 MCP server 照 CC 启动时问一次，选择记进 .glados/settings.local.json，下次不再问。
+func TestProjectMCPPrompt(t *testing.T) {
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, ".glados"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, ".glados", "mcp.json"), []byte(`{"mcpServers":{"proj":{"command":"glados-no-such-command"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t, "http://127.0.0.1:1", work, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for i := 0; i < 2; i++ {
+		term := &fakeTerminal{lines: make(chan string, 1)}
+		out := &screen{}
+		code := make(chan int, 1)
+		go func() { code <- repl(ctx, cfg, Options{}, term, out, out) }()
+		if i == 0 {
+			waitPrompt(t, term, "Choose 1-3: ")
+			term.lines <- "3"
+		}
+		out.waitFor(t, "/help for commands", 1)
+		close(term.lines)
+		if c := <-code; c != 0 {
+			t.Fatalf("exit %d:\n%s", c, out.String())
+		}
+		if i == 1 && strings.Contains(out.String(), "New MCP server found") {
+			t.Error("asked again after the answer was saved")
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(work, ".glados", "settings.local.json"))
+	if !strings.Contains(string(b), `"disabledMcpjsonServers"`) || !strings.Contains(string(b), `"proj"`) {
+		t.Errorf("settings.local.json: %s", b)
+	}
+}

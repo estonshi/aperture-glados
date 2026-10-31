@@ -137,7 +137,7 @@ func TestSendApproveToolDone(t *testing.T) {
 	if _, e := h.call("session/send", map[string]any{"text": "hi"}); e == nil || e["code"] != -32003.0 {
 		t.Errorf("send before open: %v", e)
 	}
-	res, e = h.call("session/open", map[string]any{"cwd": work, "configDir": confDir, "provider": map[string]any{"baseUrl": srv.URL, "model": "claude-opus-5-5"}, "mcpConfig": "/x.json"})
+	res, e = h.call("session/open", map[string]any{"cwd": work, "configDir": confDir, "provider": map[string]any{"baseUrl": srv.URL, "model": "claude-opus-5-5"}, "pluginPaths": []string{"/x"}})
 	if e != nil {
 		t.Fatalf("open: %v", e)
 	}
@@ -148,7 +148,7 @@ func TestSendApproveToolDone(t *testing.T) {
 	h.waitEvent("commands")
 	h.waitEvent("capabilities")
 	if ev := h.waitEvent("notice"); ev["kind"] != "unsupported" {
-		t.Errorf("mcpConfig should get a notice: %v", ev)
+		t.Errorf("pluginPaths should get a notice: %v", ev)
 	}
 
 	if _, e := h.call("session/send", map[string]any{"messageId": "u1", "text": "change hello to world"}); e != nil {
