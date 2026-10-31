@@ -135,6 +135,10 @@ func formatSearch(m *message.Message, allowed, blocked []string) string {
 	if dropped > 0 {
 		fmt.Fprintf(&b, "\n\nLeft out %d sources outside the requested domains. The search service did not apply the domain filter, so the answer above may still rely on them.", dropped)
 	}
+	// 有的服务不认过滤也不给来源（2026-10-31 实测 DeepSeek），不说的话模型会以为结果只来自它要的域名。
+	if len(seen) == 0 && (len(allowed) > 0 || len(blocked) > 0) {
+		b.WriteString("\n\nThe search service did not say which pages it used, so the domain filter could not be checked; the answer may rely on other domains.")
+	}
 	if len(errs) > 0 {
 		fmt.Fprintf(&b, "\n\nThe search reported: %s", strings.Join(errs, ", "))
 	}

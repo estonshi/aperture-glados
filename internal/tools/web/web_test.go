@@ -145,6 +145,13 @@ func TestFormatSearch(t *testing.T) {
 	if got := formatSearch(m, nil, []string{"example.com"}); strings.Contains(got, "blog.example.com") || !strings.Contains(got, "Left out 1") {
 		t.Errorf("blocked filter covers subdomains:\n%s", got)
 	}
+	bare := &message.Message{Content: message.Content{&message.TextBlock{Text: "Answer."}, &message.HostedCallBlock{Name: "web_search"}}}
+	if got := formatSearch(bare, nil, nil); got != "Answer." {
+		t.Errorf("no filter, no sources:\n%s", got)
+	}
+	if got := formatSearch(bare, nil, []string{"example.com"}); got != "Answer.\n\nThe search service did not say which pages it used, so the domain filter could not be checked; the answer may rely on other domains." {
+		t.Errorf("a filter with no sources to check:\n%s", got)
+	}
 }
 
 func TestWebSearchTool(t *testing.T) {
