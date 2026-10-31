@@ -405,6 +405,7 @@ type SideAsk struct {
 	Effort   string
 	BaseURL  string
 	APIKey   string
+	API      string
 }
 
 // SideQuestion 带着主会话的上下文问一句，回答不进主对话。
@@ -525,6 +526,7 @@ func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) { return 
 
 // MCPList 照 claude mcp list 把各 server 连一遍看状态：和会话一样装配，连完就关。
 func MCPList(ctx context.Context, cfg *config.Config) ([]MCPStatus, error) {
+	cfg.NoHooks = true
 	ag, err := core.Build(cfg)
 	if err != nil {
 		return nil, err

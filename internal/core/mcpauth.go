@@ -207,6 +207,9 @@ func MCPLogin(ctx context.Context, cfg *config.Config, s config.MCPServer) error
 	defer cancel()
 	client := sdk.NewClient(&sdk.Implementation{Name: "glados", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: headerClient(s.Headers), OAuthHandler: h}, &sdk.ClientSessionOptions{ProtocolVersion: mcpProtocol})
+	if err != nil && strings.Contains(err.Error(), "no configured client registration methods are supported") {
+		return errNoDynamicRegistration // App 按 CC 的这句认出「只能在 claude.ai 上连」
+	}
 	if err != nil {
 		return err
 	}
@@ -242,6 +245,9 @@ func loginCallback(o *config.MCPOAuth) (func(context.Context, string) (string, s
 
 // openBrowser 是登录时开浏览器的办法，测试换成直接访问授权地址。
 var openBrowser = mcp.OpenBrowser
+
+// errNoDynamicRegistration 是 CC 的原话。
+var errNoDynamicRegistration = errors.New("Incompatible auth server: does not support dynamic client registration")
 
 // MCPLogout 删掉这个名字的所有登录凭据。
 func MCPLogout(cfg *config.Config, name string) (bool, error) {

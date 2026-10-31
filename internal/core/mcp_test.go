@@ -208,3 +208,47 @@ func TestMCPLoginPickup(t *testing.T) {
 		t.Error("logout left the grant")
 	}
 }
+
+// 授权服务器不让客户端自己注册时，登录报 CC 的原话，App 靠它认出「只能在 claude.ai 上连」。
+func TestMCPLoginNoRegistration(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	writeJSON := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+srv.URL+`/.well-known/oauth-protected-resource/mcp"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	})
+	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"resource": srv.URL + "/mcp", "authorization_servers": []string{srv.URL}})
+	})
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize", "token_endpoint": srv.URL + "/token",
+			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := MCPLogin(ctx, testConfig(t), config.MCPServer{Name: "g", Type: "http", URL: srv.URL + "/mcp"})
+	if err == nil || !strings.Contains(err.Error(), "does not support dynamic client registration") {
+		t.Fatalf("login: %v", err)
+	}
+}
+
+// NoHooks（glados mcp list 用）照 CC 不跑任何 hook，连 SessionStart 也不跑。
+func TestNoHooks(t *testing.T) {
+	cfg := testConfig(t)
+	mark := filepath.Join(t.TempDir(), "ran")
+	settings := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch ` + mark + `"}]}]}}`
+	if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.NoHooks = true
+	buildMCP(t, cfg, providertest.NewScriptProvider(provider.APIAnthropicMessages))
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a SessionStart hook ran with NoHooks")
+	}
+}

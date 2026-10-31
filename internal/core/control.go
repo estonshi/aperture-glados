@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type SideAsk struct {
 	Effort   string
 	BaseURL  string
 	APIKey   string
+	API      string // 别家档的协议，空就跟主会话一样
 }
 
 const sideChat = "btw"
@@ -65,7 +67,7 @@ func (a *Agent) SideQuestion(ctx context.Context, sess *kernel.Session, q SideAs
 		defer func() { _ = sess.DropSideChat(context.WithoutCancel(ctx), name) }()
 		ref := side.Model()
 		if q.BaseURL != "" {
-			p, err := NewProvider(config.ModelConfig{API: a.cfg.Model.API, BaseURL: q.BaseURL, APIKey: q.APIKey})
+			p, err := NewProvider(config.ModelConfig{API: cmp.Or(q.API, a.cfg.Model.API), BaseURL: q.BaseURL, APIKey: q.APIKey})
 			if err != nil {
 				return "", err
 			}

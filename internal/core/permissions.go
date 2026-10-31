@@ -140,7 +140,9 @@ func newPermissions(cfg *config.Config, pluginHooks []perm.HookSource) (*permiss
 	if cfg.Model.API == config.APIAnthropic && cfg.Model.BaseURL != "" {
 		hooks.Env = []string{"ANTHROPIC_BASE_URL=" + cfg.Model.BaseURL} // --base-url 给的地址进程环境里没有，云枢 hook 要看它（§6.7）
 	}
-	opts = append(opts, hooks.Options()...)
+	if !cfg.NoHooks {
+		opts = append(opts, hooks.Options()...)
+	}
 	return &permissions{broker: broker, modes: modes, mode: mode, policy: policy, layered: layered, rules: rules}, opts, nil
 }
 

@@ -1,9 +1,12 @@
 package glados
 
 import (
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +229,39 @@ func TestSideQuestion(t *testing.T) {
 	}
 	if _, e := h.call("session/cancelSideQuestion", map[string]any{}); e != nil {
 		t.Errorf("cancel with nothing running: %v", e)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}
+
+// 旁路选到别家的档时按那家的协议连：主会话走 Anthropic，旁路的那家是 OpenAI Chat。
+func TestSideQuestionOtherAPI(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "main answer"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	var paths []string
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"id":"c1","object":"chat.completion.chunk","model":"m2","choices":[{"index":0,"delta":{"role":"assistant","content":"chat side"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"id":"c1","object":"chat.completion.chunk","model":"m2","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer chat.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "first question")
+	pick := map[string]any{"model": "m2", "provider": map[string]any{"baseUrl": chat.URL + "/v1", "apiKey": "k2", "api": "openai.chat"}}
+	res, e := h.call("session/sideQuestion", map[string]any{"question": "quick one?", "pick": pick})
+	if e != nil || res["ok"] != true || res["text"] != "chat side" {
+		t.Fatalf("sideQuestion %v %v", res, e)
+	}
+	if !slices.Contains(paths, "/v1/chat/completions") {
+		t.Errorf("the side question should go over chat completions: %v", paths)
 	}
 	h.call("session/close", map[string]any{})
 	<-h.done

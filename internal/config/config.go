@@ -43,6 +43,7 @@ type Config struct {
 	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
 	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
 	DenyRules      []string // CLI 的 --disallowedTools
+	NoHooks        bool     // glados mcp list 只连 server 看状态，照 CC 不跑任何 hook
 }
 
 type ModelConfig struct {

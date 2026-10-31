@@ -231,6 +231,7 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 			Provider *struct {
 				BaseURL string `json:"baseUrl"`
 				APIKey  string `json:"apiKey"`
+				API     string `json:"api"` // 别家档的协议，App 编辑提供商时选的
 			} `json:"provider"`
 		} `json:"pick"`
 	}
@@ -241,7 +242,7 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 	if pk := p.Pick; pk != nil {
 		ask.Model, ask.Effort = pk.Model, pk.Effort
 		if pk.Provider != nil {
-			ask.BaseURL, ask.APIKey = pk.Provider.BaseURL, pk.Provider.APIKey
+			ask.BaseURL, ask.APIKey, ask.API = pk.Provider.BaseURL, pk.Provider.APIKey, pk.Provider.API
 		}
 	}
 	sctx, cancel := context.WithCancel(ctx)
