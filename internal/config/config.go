@@ -37,10 +37,12 @@ type Config struct {
 	Trusted        bool        // 项目根信任过：项目 settings 的放行规则和额外目录才生效（照 CC）
 	MCPDynamic     []MCPServer // --mcp-config 和 App 给的 MCP server，排在所有配置文件前面
 	MCPStrict      bool        // --strict-mcp-config：只用 MCPDynamic
-	PolicyPaths    []string    // 公司托管设置的位置；只由 Load 按平台和 --claude-code-policy 填（§6.7），测试置空
-	PermissionMode string      // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
-	AllowRules     []string    // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
-	DenyRules      []string    // CLI 的 --disallowedTools
+	PluginDirs     []string    // --plugin-dir 和 App 的 pluginPaths：不看 enabledPlugins，同名时压过装好的
+	Subagents      []SubagentSpec
+	PolicyPaths    []string // 公司托管设置的位置；只由 Load 按平台和 --claude-code-policy 填（§6.7），测试置空
+	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
+	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
+	DenyRules      []string // CLI 的 --disallowedTools
 }
 
 type ModelConfig struct {
@@ -75,6 +77,7 @@ type Flags struct {
 	AddDirs         []string
 	MCPConfigs      []string // --mcp-config：每一项是文件路径或 JSON
 	StrictMCP       bool
+	PluginDirs      []string
 	PermissionMode  string
 	AllowedTools    []string // 每一项都是逗号或空白分隔的规则串，括号里的空格不算分隔
 	DisallowedTools []string
@@ -111,6 +114,13 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 			return nil, err
 		}
 		cfg.ExtraDirs = append(cfg.ExtraDirs, a)
+	}
+	for _, d := range f.PluginDirs {
+		a, err := filepath.Abs(d)
+		if err != nil {
+			return nil, err
+		}
+		cfg.PluginDirs = append(cfg.PluginDirs, a)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

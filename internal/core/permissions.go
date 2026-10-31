@@ -23,11 +23,13 @@ type Agent struct {
 	*kernel.Agent
 	cfg *config.Config
 	*permissions
-	ws     *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
-	prov   provider.Provider // 换模型、旁路提问换档时沿用
-	noOff  sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
-	skills []skillDir        // 会话信息面板列 skill 用
-	mcp    *mcpState
+	ws      *fs.Workspace     // 恢复会话时要从历史里补回读过的文件
+	prov    provider.Provider // 换模型、旁路提问换档时沿用
+	noOff   sync.Map          // 关不掉思考的模型名，标题和预测对它们要 low
+	skills  []skillDir        // 会话信息面板列 skill 用
+	mcp     *mcpState
+	plugins []PluginInfo
+	agents  []AgentInfo
 }
 
 type permissions struct {
@@ -39,8 +41,8 @@ type permissions struct {
 	rules   []kernel.ApprovalRule // agent 级规则：托管的、用户的
 }
 
-// newPermissions 把配置里的模式和规则串变成 Broker、模式管理和 agent 级规则（dev-docs/06-permissions.md §6.1、§6.3）。
-func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
+// newPermissions 把配置里的模式和规则串变成 Broker、模式管理和 agent 级规则（dev-docs/06-permissions.md §6.1、§6.3）；pluginHooks 排在各份 settings 的 hook 后面。
+func newPermissions(cfg *config.Config, pluginHooks []perm.HookSource) (*permissions, []kernel.Option, error) {
 	// 托管设置读不懂就不启动，不能当没有策略继续跑；它压过 App 和用户的配置（§6.7）。
 	policy, err := perm.LoadPolicy(cfg.PolicyPaths)
 	if err != nil {
@@ -131,7 +133,7 @@ func newPermissions(cfg *config.Config) (*permissions, []kernel.Option, error) {
 			fmt.Fprintf(os.Stderr, "glados: saving the rule to %s: %v\n", local, err)
 		}
 	}
-	hooks, warnings := perm.NewHooks(policy, layered.Hooks, broker)
+	hooks, warnings := perm.NewHooks(policy, append(slices.Clone(layered.Hooks), pluginHooks...), broker)
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: hooks: %v\n", w)
 	}

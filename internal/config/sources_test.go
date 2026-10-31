@@ -53,13 +53,20 @@ func TestSources(t *testing.T) {
 		dirs = append(dirs, d.Path)
 	}
 	if !slices.Equal(dirs[1:], []string{
-		home + "/cfg/skills", sub + "/.glados/skills", repo + "/.glados/skills",
-		home + "/.claude/skills", sub + "/.claude/skills", repo + "/.claude/skills"}) {
+		home + "/cfg/skills", home + "/cfg/commands", sub + "/.glados/skills", repo + "/.glados/skills", sub + "/.glados/commands", repo + "/.glados/commands",
+		home + "/.claude/skills", home + "/.claude/commands", sub + "/.claude/skills", repo + "/.claude/skills", sub + "/.claude/commands", repo + "/.claude/commands"}) {
 		t.Errorf("skill dirs %q", dirs)
+	}
+	dirs = nil
+	for _, d := range cfg.AgentDirs() {
+		dirs = append(dirs, d.Path)
+	}
+	if !slices.Equal(dirs, []string{sub + "/.glados/agents", repo + "/.glados/agents", home + "/cfg/agents", sub + "/.claude/agents", repo + "/.claude/agents", home + "/.claude/agents"}) {
+		t.Errorf("agent dirs %q", dirs)
 	}
 
 	cfg, _ = fakeHome(t, false)
-	if len(cfg.SettingsFiles()) != 4 || len(cfg.SkillDirs()) != 3 || cfg.ManagedClaudeMD() != "" {
+	if len(cfg.SettingsFiles()) != 4 || len(cfg.SkillDirs()) != 6 || cfg.ManagedClaudeMD() != "" {
 		t.Errorf("without compat only glados's own: %v %v", cfg.SettingsFiles(), cfg.SkillDirs())
 	}
 }

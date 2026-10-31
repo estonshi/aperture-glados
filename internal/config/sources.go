@@ -34,24 +34,29 @@ func (c *Config) LocalSettingsPath() string {
 	return filepath.Join(c.localRoots()[0], ".glados", "settings.local.json")
 }
 
-// SkillDir 是一个 skills 目录；Scope 照 CC 的说法：policySettings / userSettings / projectSettings。
+// SkillDir 是一个 skills 目录或 commands 目录；Scope 照 CC 的说法：policySettings / userSettings / projectSettings。
 type SkillDir struct {
-	Path  string
-	Scope string
+	Path     string
+	Scope    string
+	Commands bool // commands/ 下平铺的 .md，CC 的老格式
 }
 
-// SkillDirs 是 skills 目录，同名时排前面的赢：公司托管的、用户级、项目级（cwd 往上到仓库根、再是 --add-dir），glados 的在 Claude 的前面。
+// SkillDirs 是 skills 和 commands 目录，同名时排前面的赢：公司托管的、用户级、项目级（cwd 往上到仓库根、再是 --add-dir），glados 的在 Claude 的前面；同一级里 skill 压过 command（照 CC）。
 func (c *Config) SkillDirs() []SkillDir {
 	var out []SkillDir
 	if c.ClaudeCompat {
 		if d := managedClaudeDir(runtime.GOOS); d != "" {
-			out = append(out, SkillDir{filepath.Join(d, ".claude", "skills"), "policySettings"})
+			out = append(out, SkillDir{filepath.Join(d, ".claude", "skills"), "policySettings", false})
 		}
 	}
 	for _, d := range c.DirKinds() {
-		out = append(out, SkillDir{filepath.Join(d.User, "skills"), "userSettings"})
-		for _, dir := range append(c.ProjectDirs(), c.ExtraDirs...) {
-			out = append(out, SkillDir{filepath.Join(dir, d.Project, "skills"), "projectSettings"})
+		out = append(out, SkillDir{filepath.Join(d.User, "skills"), "userSettings", false}, SkillDir{filepath.Join(d.User, "commands"), "userSettings", true})
+		dirs := append(c.ProjectDirs(), c.ExtraDirs...)
+		for _, dir := range dirs {
+			out = append(out, SkillDir{filepath.Join(dir, d.Project, "skills"), "projectSettings", false})
+		}
+		for _, dir := range dirs {
+			out = append(out, SkillDir{filepath.Join(dir, d.Project, "commands"), "projectSettings", true})
 		}
 	}
 	return out

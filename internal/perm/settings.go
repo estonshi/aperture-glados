@@ -21,10 +21,11 @@ type SettingsFile struct {
 	Gated   bool   // 项目没被信任：放行规则和额外目录照 CC 不生效
 }
 
-// HookSource 是一份 settings.json 里的 hooks。
+// HookSource 是一份 settings.json 或一个插件里的 hooks。
 type HookSource struct {
 	Path  string
 	Hooks map[string][]json.RawMessage
+	Env   []string // 插件的 hook 进程要多带的变量，比如 CLAUDE_PLUGIN_ROOT
 }
 
 // Layered 是各份 settings.json 合起来的结果：规则、hooks、额外目录取并集，env 和默认模式高优先级的赢。
@@ -40,6 +41,10 @@ type Layered struct {
 	MCPEnabled  []string // 项目里放行了的 MCP server
 	MCPDisabled []string
 	MCPAll      bool // enableAllProjectMcpServers
+
+	EnabledPlugins map[string]bool // 各层的 enabledPlugins，高优先级的赢
+
+	DisableSkillShell bool // 任何一层写了 disableSkillShellExecution
 }
 
 // LoadSettings 读各份 settings.json，不存在的跳过；读不懂的照 CC 跳过并警告。cwd、home 给额外目录展开相对路径和 ~。
@@ -84,7 +89,7 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 			}
 		}
 		if len(s.Hooks) > 0 {
-			l.Hooks = append(l.Hooks, HookSource{f.Path, s.Hooks})
+			l.Hooks = append(l.Hooks, HookSource{Path: f.Path, Hooks: s.Hooks})
 		}
 		l.MCP.add(s)
 		l.MCPDisabled = append(l.MCPDisabled, s.DisabledMcpjsonServers...)
@@ -97,6 +102,8 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 				l.Env[k] = v
 			}
 		}
+		l.EnabledPlugins = addEnabled(l.EnabledPlugins, s.EnabledPlugins)
+		l.DisableSkillShell = l.DisableSkillShell || s.DisableSkillShellExecution
 		switch m := p.DefaultMode; {
 		case m == "" || l.DefaultMode != "":
 		case f.Project && m == string(Bypass):

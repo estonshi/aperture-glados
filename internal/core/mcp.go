@@ -91,9 +91,9 @@ func (s *mcpState) set(name, status string, tools int) {
 }
 
 // mcpSetup 算出这次要装的 server：公司策略、项目放行、传输方式都在这里过一遍，跳过的也记下状态（dev-docs/reminders.md 第 18 条）。
-func mcpSetup(cfg *config.Config, perms *permissions, tokens *tokenStore) ([]mcp.Server, *mcpState, []string) {
+func mcpSetup(cfg *config.Config, perms *permissions, tokens *tokenStore, plugins []config.MCPServer) ([]mcp.Server, *mcpState, []string) {
 	state := &mcpState{}
-	list, managed, warnings := mcpConfigs(cfg, perms.policy)
+	list, managed, warnings := mcpConfigs(cfg, perms.policy, plugins)
 	var servers []mcp.Server
 	for _, s := range list {
 		st := MCPStatus{Name: s.Name, Status: "pending", Scope: s.Scope, Type: s.Type, Where: s.URL}
@@ -121,8 +121,8 @@ func mcpSetup(cfg *config.Config, perms *permissions, tokens *tokenStore) ([]mcp
 	return servers, state, warnings
 }
 
-// mcpConfigs 合起各处配置；有 managed-mcp.json 时只用它和 managedMcpServers（照 CC 的独占），第二个返回值表示是这种情况。
-func mcpConfigs(cfg *config.Config, policy *perm.Policy) ([]config.MCPServer, bool, []string) {
+// mcpConfigs 合起各处配置，插件的排在最后；有 managed-mcp.json 时只用它和 managedMcpServers（照 CC 的独占），第二个返回值表示是这种情况。
+func mcpConfigs(cfg *config.Config, policy *perm.Policy, plugins []config.MCPServer) ([]config.MCPServer, bool, []string) {
 	var exclusive []config.MCPServer
 	var warnings []string
 	found := false
@@ -148,7 +148,7 @@ func mcpConfigs(cfg *config.Config, policy *perm.Policy) ([]config.MCPServer, bo
 		return list, false, append(warnings, w...)
 	}
 	list, w := cfg.MCPServers(append(slices.Clone(cfg.MCPDynamic), provided...), false)
-	return list, false, append(warnings, w...)
+	return dedupeMCP(append(list, plugins...)), false, append(warnings, w...)
 }
 
 // providedMCP 是公司在托管设置里给每个人的远程 server，照 CC 只认 https 的 http / sse，不展开变量、不跑命令。
@@ -315,7 +315,7 @@ func PendingProjectMCP(cfg *config.Config) []config.MCPServer {
 	if layered.MCPAll {
 		return nil
 	}
-	list, _, _ := mcpConfigs(cfg, policy)
+	list, _, _ := mcpConfigs(cfg, policy, nil)
 	var out []config.MCPServer
 	for _, s := range list {
 		if s.Scope == "project" && !slices.Contains(layered.MCPEnabled, s.Name) && !slices.Contains(layered.MCPDisabled, s.Name) &&
@@ -337,7 +337,7 @@ func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) {
 	if err != nil {
 		return config.MCPServer{}, false
 	}
-	list, _, _ := mcpConfigs(cfg, policy)
+	list, _, _ := mcpConfigs(cfg, policy, loadPlugins(cfg).mcp)
 	i := slices.IndexFunc(list, func(s config.MCPServer) bool { return s.Name == config.SanitizeMCPName(name) })
 	if i < 0 {
 		return config.MCPServer{}, false

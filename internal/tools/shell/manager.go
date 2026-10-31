@@ -20,6 +20,8 @@ type Manager struct {
 	extra   []string // --add-dir 的额外目录：cd 进去不算出了工作区
 	tmpDir  string
 
+	Env []string // 加在进程环境后面，比如插件的 bin/ 照 CC 进 PATH
+
 	mu      sync.Mutex
 	shells  map[string]*shell  // 会话 id → 当前的前台 shell
 	outputs map[string]*output // 调用 id → 输出文件，BashOutput 靠它读后台命令
@@ -95,7 +97,7 @@ func (m *Manager) acquire(sessionID string) (sh *shell, note string, err error) 
 	if !m.inside(dir) {
 		dir = m.workdir
 	}
-	sh, err = startShell(dir)
+	sh, err = startShell(dir, m.Env)
 	if err != nil {
 		return nil, "", err
 	}

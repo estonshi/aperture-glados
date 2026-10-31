@@ -15,7 +15,7 @@ import (
 )
 
 // mcpShared 是 glados mcp 也认的通用参数：找配置要知道目录和要不要读 Claude 的。
-var mcpShared = []string{"--cwd", "--config-dir", "--claude-code-policy", "--mcp-config", "--strict-mcp-config"}
+var mcpShared = []string{"--cwd", "--config-dir", "--claude-code-policy", "--mcp-config", "--strict-mcp-config", "--plugin-dir"}
 
 // runMCP 是 glados mcp login / logout / list，输出照 claude mcp 的说法，App 现在就是按这些话解析的（dev-docs/reminders.md 第 18 条）。
 func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) int {

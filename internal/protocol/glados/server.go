@@ -64,14 +64,6 @@ type server struct {
 
 func (s *server) emit(ev map[string]any) { _ = s.conn.Notify("event", ev) }
 
-func (s *server) notice(kind, text string) {
-	ev := map[string]any{"type": "notice", "source": "glados", "text": text}
-	if kind != "" {
-		ev["kind"] = kind
-	}
-	s.emit(ev)
-}
-
 func (s *server) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "initialize":
@@ -174,15 +166,15 @@ type openParams struct {
 		Effort        string `json:"effort"`
 		ContextWindow int    `json:"contextWindow"`
 	} `json:"provider"`
-	AliasModels    map[string]string `json:"aliasModels"` // App 的 defaultTier 不用：没配的档不补
-	PermissionMode string            `json:"permissionMode"`
-	AllowRules     []string          `json:"allowRules"`
-	SystemPrompt   string            `json:"systemPrompt"`
-	Suggestions    *bool             `json:"promptSuggestions"` // 盖过 initialize 里的
-	McpConfig      string            `json:"mcpConfig"`
-	McpServers     []json.RawMessage `json:"mcpServers"` // App 的 CreateSessionOptions 直接给数组
-	PluginPaths    []string          `json:"pluginPaths"`
-	Subagents      []json.RawMessage `json:"subagents"`
+	AliasModels    map[string]string     `json:"aliasModels"` // App 的 defaultTier 不用：没配的档不补
+	PermissionMode string                `json:"permissionMode"`
+	AllowRules     []string              `json:"allowRules"`
+	SystemPrompt   string                `json:"systemPrompt"`
+	Suggestions    *bool                 `json:"promptSuggestions"` // 盖过 initialize 里的
+	McpConfig      string                `json:"mcpConfig"`
+	McpServers     []json.RawMessage     `json:"mcpServers"`  // App 的 CreateSessionOptions 直接给数组
+	PluginPaths    []string              `json:"pluginPaths"` // 当 --plugin-dir 用，叠在装好的插件上（dev-docs/reminders.md 第 19 条）
+	Subagents      []config.SubagentSpec `json:"subagents"`
 	Resume         *struct {
 		SessionID string          `json:"sessionId"`
 		At        json.RawMessage `json:"at"`
@@ -218,6 +210,7 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 	if p.McpConfig != "" {
 		f.MCPConfigs = append(slices.Clone(f.MCPConfigs), p.McpConfig)
 	}
+	f.PluginDirs = append(slices.Clone(f.PluginDirs), p.PluginPaths...)
 	if pr := p.Provider; pr != nil {
 		f.API = first(pr.API, f.API)
 		f.BaseURL = first(pr.BaseURL, f.BaseURL)
@@ -228,6 +221,7 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 		return nil, err
 	}
 	cfg.SystemPrompt = p.SystemPrompt
+	cfg.Subagents = p.Subagents
 	if pr := p.Provider; pr != nil {
 		cfg.Model.Effort = pr.Effort
 		if pr.ContextWindow > 0 {
@@ -356,11 +350,11 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	s.mu.Unlock()
 
-	return &stdio.Then{Result: map[string]any{"sessionId": sess.ID()}, Fn: func() { s.greet(cfg, ag, sess, &p) }}, nil
+	return &stdio.Then{Result: map[string]any{"sessionId": sess.ID()}, Fn: func() { s.greet(cfg, ag, sess) }}, nil
 }
 
 // greet 在回了 session/open 之后补发会话信息，App 拿到 sessionId 才开始读事件。
-func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session, p *openParams) {
+func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session) {
 	s.emit(map[string]any{"type": "session", "sessionId": sess.ID(), "model": cfg.Model.Name, "cwd": cfg.Workdir})
 	s.emitCommands(sess)
 	s.emit(map[string]any{"type": "capabilities", "caps": capabilities()})
@@ -371,9 +365,6 @@ func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session,
 	s.emit(opts)
 	for _, a := range ag.Announcements() {
 		s.emit(map[string]any{"type": "notice", "source": "policy", "kind": "announcement", "text": a})
-	}
-	if len(p.PluginPaths) > 0 || len(p.Subagents) > 0 {
-		s.notice("unsupported", "Plugins and custom subagents are not supported yet; they were ignored.")
 	}
 }
 

@@ -70,7 +70,7 @@ func (m *Manager) Bash() kernel.Tool {
 		defer os.Remove(cmdFile)
 
 		if background {
-			code, err := runDetached(ctx, m.shellDir(sid), cmdFile, outFile)
+			code, err := runDetached(ctx, m.shellDir(sid), cmdFile, outFile, m.Env)
 			m.finish(key, code)
 			if errors.Is(err, context.Canceled) {
 				return kernel.ErrorResult("%s", withNote(readOutput(outFile), "The command was stopped.")), nil

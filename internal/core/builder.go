@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/estonshi/aperture-potatos/ext/mcp"
 	"github.com/estonshi/aperture-potatos/ext/memory"
@@ -40,7 +42,11 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	if err != nil {
 		return nil, err
 	}
-	perms, permOpts, err := newPermissions(cfg)
+	plugins := loadPlugins(cfg)
+	for _, w := range plugins.warnings {
+		fmt.Fprintf(os.Stderr, "glados: %s\n", w)
+	}
+	perms, permOpts, err := newPermissions(cfg, plugins.hooks)
 	if err != nil {
 		return nil, err
 	}
@@ -58,22 +64,36 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		return nil, err
 	}
 
-	mcpServers, mcpSt, warnings := mcpSetup(cfg, perms, newTokenStore(cfg))
+	mcpServers, mcpSt, warnings := mcpSetup(cfg, perms, newTokenStore(cfg), plugins.mcp)
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "glados: mcp: %s\n", w)
 	}
+	// 在 newPermissions 之后：settings 的 additionalDirectories 也带 skills、commands、agents
+	custom, warnings := customAgents(cfg, plugins.agents)
+	subOpts, agentOpts, w := subagentOptions(cfg, p, custom)
+	sd, w2 := skillDirs(cfg)
+	for _, w := range slices.Concat(warnings, w, w2) {
+		fmt.Fprintf(os.Stderr, "glados: %s\n", w)
+	}
+	sd = append(sd, plugins.skills...)
 	mem := newMemStore(cfg)
 	exts := []kernel.Extension{
-		subagent.New(subagentOptions(cfg, p)),
+		subagent.New(subOpts),
 		memory.New(memory.Options{Instructions: instructionFiles{cfg}, Store: mem, ScopeFunc: mem.scope}),
 	}
-	sd := skillDirs(cfg) // 在 newPermissions 之后：settings 的 additionalDirectories 也带 skills
+	var shellEnv []string
+	if len(plugins.bin) > 0 { // 照 CC：启用的插件的 bin/ 在 Bash 的 PATH 上
+		shellEnv = []string{"PATH=" + strings.Join(append(slices.Clone(plugins.bin), os.Getenv("PATH")), string(os.PathListSeparator))}
+	}
+	var skillOpts []kernel.Option
 	if len(sd) > 0 {
 		srcs := make([]skills.Source, len(sd))
 		for i, d := range sd {
 			srcs[i] = d.src
 		}
-		exts = append(exts, skills.New(skills.Options{Sources: []skills.Source{skills.Merge(srcs...)}}))
+		sk := newSkillShell(cfg, perms, sd, shellEnv)
+		exts = append(exts, skills.New(skills.Options{Sources: []skills.Source{skills.Merge(srcs...)}, Rewrite: sk.rewrite}))
+		skillOpts = sk.options()
 	}
 	if len(mcpServers) > 0 {
 		exts = append(exts, mcp.New(mcpOptions(cfg, mcpServers))) // agent 级：子 agent 也能用（dev-docs/reminders.md 第 18 条）
@@ -99,8 +119,10 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		ws.PromptHook(),
 		kernel.WithCommand(mcpCommand(cfg, mcpSt)),
 	}
+	opts = append(append(opts, agentOpts...), skillOpts...)
 	if cfg.EnableBash {
 		sh := shell.NewManager(cfg.Workdir, cfg.ExtraDirs...)
+		sh.Env = shellEnv
 		opts = append(opts, kernel.WithTool(sh.Bash()), kernel.WithTool(sh.BashOutput()), kernel.WithTool(sh.KillShell()), sh.SessionEndHook())
 	}
 	opts = append(opts, caps...)
@@ -112,7 +134,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		return nil, err
 	}
 	mcpSt.started.Store(true)
-	a := &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd, mcp: mcpSt}
+	a := &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd, mcp: mcpSt, plugins: plugins.info, agents: agentInfos(subOpts.Defs, custom)}
 	if len(mcpServers) > 0 {
 		if err := a.watchMCP(); err != nil {
 			return nil, err

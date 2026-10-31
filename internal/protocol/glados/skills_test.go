@@ -51,3 +51,42 @@ func TestSkillCommand(t *testing.T) {
 	h.call("session/close", map[string]any{})
 	<-h.done
 }
+
+// session/info 列出 pluginPaths 给的插件，子 agent 按生效的定义列：App 设置里的、项目里的、插件的、没被盖掉的内置的。
+func TestPluginsAndAgentsInInfo(t *testing.T) {
+	work, confDir, plug := t.TempDir(), t.TempDir(), t.TempDir()
+	for path, body := range map[string]string{
+		filepath.Join(plug, ".claude-plugin", "plugin.json"): `{"name":"demo"}`,
+		filepath.Join(plug, "agents", "checker.md"):          "---\nname: checker\ndescription: Checks.\n---\nCHECK",
+		filepath.Join(work, ".glados", "agents", "Plan.md"):  "---\nname: Plan\ndescription: My planner.\n---\nPLAN",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	if _, e := h.call("session/open", testOpen(work, confDir, "http://127.0.0.1:1", map[string]any{"promptSuggestions": false, "pluginPaths": []string{plug},
+		"subagents": []any{map[string]any{"name": "fixer", "description": "Fixes.", "prompt": "FIX", "enabled": true}}})); e != nil {
+		t.Fatal(e)
+	}
+	res, e := h.call("session/info", map[string]any{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if list, _ := res["plugins"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "demo" || list[0].(map[string]any)["path"] != plug {
+		t.Errorf("plugins in info: %v", res["plugins"])
+	}
+	var agents []string
+	for _, a := range res["agents"].([]any) {
+		m := a.(map[string]any)
+		agents = append(agents, m["name"].(string)+"@"+m["source"].(string))
+	}
+	if got := strings.Join(agents, " "); got != "fixer@host Plan@projectSettings demo:checker@plugin general-purpose@builtIn Explore@builtIn" {
+		t.Errorf("agents in info: %s", got)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}

@@ -221,6 +221,49 @@ func (b *Broker) addAllow(sess *kernel.Session, rules []string) error {
 	return nil
 }
 
+// Verdict 照内核的判法算一次调用不问人会怎样：deny 先、再 allow、再 ask，都没命中是放行；给不能问人的地方用，比如 skill 正文里的 !`命令`。
+// agent 是 agent 级规则，extra 是会话里另加的；模式规则和「始终允许」按根会话取。
+func (b *Broker) Verdict(rootID string, agent, extra []kernel.ApprovalRule, call kernel.ToolCallView) kernel.RuleAction {
+	rules := slices.Concat(agent, extra)
+	if b.Modes != nil {
+		rules = append(rules, modeRules(b.Modes.Get(rootID), b.Modes.Roots)...)
+	}
+	b.mu.Lock()
+	rules = append(rules, b.allow...)
+	b.mu.Unlock()
+	var allow, ask bool
+	for _, r := range rules {
+		if !toolMatches(r.Tool, call.Name) || !safeMatch(r, call) {
+			continue
+		}
+		switch r.Action {
+		case kernel.RuleDeny:
+			return kernel.RuleDeny
+		case kernel.RuleAllow:
+			allow = true
+		case kernel.RuleAsk:
+			ask = true
+		}
+	}
+	if ask && !allow {
+		return kernel.RuleAsk
+	}
+	return kernel.RuleAllow
+}
+
+// safeMatch 照内核：谓词 panic 时 deny、ask 算命中，allow 不算，出错只会更严。
+func safeMatch(r kernel.ApprovalRule, call kernel.ToolCallView) (ok bool) {
+	if r.Match == nil {
+		return true
+	}
+	defer func() {
+		if recover() != nil {
+			ok = r.Action != kernel.RuleAllow
+		}
+	}()
+	return r.Match(call)
+}
+
 func (b *Broker) allowed(call kernel.ToolCallView) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

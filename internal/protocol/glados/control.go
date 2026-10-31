@@ -112,6 +112,10 @@ func (s *server) info(ctx context.Context, sess *potat.Session) (any, error) {
 	if list := s.ag.Skills(ctx); len(list) > 0 {
 		out["skills"] = list
 	}
+	if list := s.ag.Plugins(); len(list) > 0 {
+		out["plugins"] = list
+	}
+	out["agents"] = s.ag.Agents()
 	return out, nil
 }
 

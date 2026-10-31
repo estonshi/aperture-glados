@@ -42,6 +42,7 @@ type hookCmd struct {
 	match   func(string) bool // nil 表示全匹配
 	command string
 	timeout time.Duration
+	env     []string // 来源要多带的变量
 }
 
 // Hooks 把 Claude Code 格式的 hook 接到 potatOS 的 hook 点上（dev-docs/06-permissions.md §6.8）。
@@ -59,7 +60,7 @@ type Hooks struct {
 func NewHooks(p *Policy, settings []HookSource, b *Broker) (*Hooks, []string) {
 	h := &Hooks{broker: b, events: map[string][]hookCmd{}, idle: map[string]*time.Timer{}}
 	var warnings []string
-	add := func(src string, hooks map[string][]json.RawMessage) {
+	add := func(src string, hooks map[string][]json.RawMessage, env []string) {
 		for ev, groups := range hooks {
 			if _, ok := hookEvents[ev]; !ok {
 				warnings = append(warnings, fmt.Sprintf("%s: hook event %s is not supported", src, ev))
@@ -70,14 +71,17 @@ func NewHooks(p *Policy, settings []HookSource, b *Broker) (*Hooks, []string) {
 				if err != nil {
 					warnings = append(warnings, fmt.Sprintf("%s: %s hook: %v", src, ev, err))
 				}
+				for i := range cmds {
+					cmds[i].env = env
+				}
 				h.events[ev] = append(h.events[ev], cmds...)
 			}
 		}
 	}
-	add("managed settings", p.Hooks)
+	add("managed settings", p.Hooks, nil)
 	if !p.ManagedHooksOnly {
 		for _, s := range settings {
-			add(s.Path, s.Hooks)
+			add(s.Path, s.Hooks, s.Env)
 		}
 	}
 	if len(h.events["Notification"]) > 0 {
@@ -339,7 +343,7 @@ func (h *Hooks) exec(ctx context.Context, c hookCmd, stdin []byte) hookResult {
 	cwd := h.broker.Base.Cwd
 	cmd := exec.CommandContext(ctx, "sh", "-c", c.command)
 	cmd.Dir = cwd
-	cmd.Env = append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd), h.Env...)
+	cmd.Env = append(append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd), h.Env...), c.env...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

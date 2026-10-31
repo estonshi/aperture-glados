@@ -83,6 +83,10 @@ var argSpecs = []argSpec{
 		return nil
 	}},
 	{[]string{"--strict-mcp-config"}, boolArg, "", "only use the MCP servers from --mcp-config", func(o *options, _ []string) error { o.flags.StrictMCP = true; return nil }},
+	{[]string{"--plugin-dir"}, variadicArg, "<paths...>", "load plugins from these directories for this session", func(o *options, v []string) error {
+		o.flags.PluginDirs = append(o.flags.PluginDirs, v...)
+		return nil
+	}},
 	{[]string{"--api"}, valueArg, "<api>", "anthropic.messages (default), openai.chat or openai.responses", func(o *options, v []string) error { o.flags.API = v[0]; return nil }},
 	{[]string{"--base-url"}, valueArg, "<url>", "API base URL, e.g. a gateway", func(o *options, v []string) error { o.flags.BaseURL = v[0]; return nil }},
 	{[]string{"--cwd"}, valueArg, "<dir>", "working directory (default: the current directory)", func(o *options, v []string) error { o.flags.Workdir = v[0]; return nil }},

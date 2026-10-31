@@ -35,10 +35,10 @@ type shell struct {
 	retired bool // 已有替身，手上的命令跑完就关掉
 }
 
-func startShell(cwd string) (*shell, error) {
+func startShell(cwd string, env []string) (*shell, error) {
 	cmd := exec.Command(bashPath(), "--noprofile", "--norc")
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), "PWD="+cwd) // 不给 PWD，bash 会用解开符号链接的路径，和工作目录对不上
+	cmd.Env = append(append(os.Environ(), "PWD="+cwd), env...) // 不给 PWD，bash 会用解开符号链接的路径，和工作目录对不上
 	cmd.SysProcAttr = groupAttr()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -160,7 +160,7 @@ func (sh *shell) close() {
 }
 
 // runDetached 是后台命令：单独起一个 bash，跑在 dir 里，不碰会话的长驻 shell。
-func runDetached(ctx context.Context, dir, cmdFile, outFile string) (int, error) {
+func runDetached(ctx context.Context, dir, cmdFile, outFile string, env []string) (int, error) {
 	out, err := os.OpenFile(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return -1, err
@@ -168,7 +168,7 @@ func runDetached(ctx context.Context, dir, cmdFile, outFile string) (int, error)
 	defer out.Close()
 	cmd := exec.Command(bashPath(), "--noprofile", "--norc", "-c", envFileLine+"\neval \"$(cat "+quote(cmdFile)+")\"")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "PWD="+dir)
+	cmd.Env = append(append(os.Environ(), "PWD="+dir), env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = groupAttr()
 	if err := cmd.Start(); err != nil {

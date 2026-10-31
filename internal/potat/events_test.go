@@ -118,7 +118,7 @@ func TestTurnEvents(t *testing.T) {
 		case ev := <-outside:
 			switch d := ev.Data.(type) {
 			case *SessionStarted:
-				if d.Model != "m" || d.SpecVersion != "0.4" {
+				if d.Model != "m" || d.SpecVersion != "0.5" {
 					t.Errorf("session.started: %+v", d)
 				}
 			case *InputAccepted:

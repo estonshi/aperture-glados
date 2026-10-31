@@ -122,6 +122,18 @@ type SkillInfo = core.SkillInfo
 // Skills 列出这次能用的 skill。
 func (a *Agent) Skills(ctx context.Context) []SkillInfo { return a.ag.Skills(ctx) }
 
+// PluginInfo 是会话信息面板里的一个插件。
+type PluginInfo = core.PluginInfo
+
+// Plugins 列出这次启用的插件。
+func (a *Agent) Plugins() []PluginInfo { return a.ag.Plugins() }
+
+// AgentInfo 是会话信息面板里的一个子 agent。
+type AgentInfo = core.AgentInfo
+
+// Agents 列出这次能用的子 agent。
+func (a *Agent) Agents() []AgentInfo { return a.ag.Agents() }
+
 type Session struct {
 	s    *kernel.Session
 	cmds sync.Map // 斜杠命令的 id → 回执，Prompted 用
