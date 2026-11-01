@@ -1,0 +1,119 @@
+# 配置
+
+GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；**项目级**跟着仓库走，可以提交进去和团队共享。
+
+## 用户级：配置目录
+
+配置目录默认是 `~/.config/glados`，可以用 `--config-dir` 参数或 `GLADOS_CONFIG_DIR` 环境变量换成别的位置。
+
+| 路径 | 内容 |
+|---|---|
+| `settings.json` | 权限规则、hooks、环境变量、启用哪些插件等 |
+| `mcp.json` | 你自己常用的 MCP 服务 |
+| `GLADOS.md` | 个人说明，每个项目都会带上 |
+| `rules/` | 更多说明文件，按目录递归读取 |
+| `skills/<名字>/SKILL.md` | 个人技能 |
+| `agents/*.md` | 自定义子 agent |
+| `commands/*.md` | 自定义斜杠命令 |
+| `plugins/` | 已安装的插件（`installed_plugins.json`）和插件数据 |
+| `memory/` | 全局长期记忆 |
+| `store/` | 会话记录（自动管理） |
+| `mcp-credentials.json` | MCP 服务的登录凭据，权限 0600（自动管理） |
+| `trusted-projects.json` | 信任过的项目（自动管理） |
+
+## 项目级：`.glados/` 目录
+
+| 路径 | 内容 | 是否提交 |
+|---|---|---|
+| `.glados/settings.json` | 团队共享的项目设置 | 提交 |
+| `.glados/settings.local.json` | 你个人的项目设置；审批时选「以后都允许」会写到这里；从仓库根目录读取 | 不提交 |
+| `.glados/mcp.json` | 项目要用的 MCP 服务 | 提交 |
+| `.glados/skills/`、`agents/`、`commands/`、`rules/` | 项目的技能、子 agent、命令和说明 | 提交 |
+| `.glados/memory/` | 项目的长期记忆，放在仓库根目录下 | 按团队习惯 |
+| `GLADOS.md` 或 `AGENTS.md` | 项目说明 | 提交 |
+
+## settings.json
+
+一份常见的配置大概长这样：
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm test:*)", "Bash(git status)", "WebFetch(domain:docs.python.org)"],
+    "ask": ["Read(./.env)", "Bash(git push *)"],
+    "deny": ["Read(./secrets/**)", "Bash(curl * | bash)"],
+    "defaultMode": "acceptEdits",
+    "additionalDirectories": ["../shared-lib"]
+  },
+  "env": { "NODE_ENV": "development" },
+  "hooks": {
+    "PostToolUse": [{ "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "npx prettier --write \"$CLAUDE_PROJECT_DIR\"" }] }]
+  },
+  "enabledPlugins": { "my-plugin@my-marketplace": true },
+  "disableSkillShellExecution": false
+}
+```
+
+- 规则的写法见[规则怎么写](06-permissions.md#规则怎么写)，hooks 的说明见[扩展](07-extensions.md#hooks)。
+- 出于安全考虑，项目级设置里的 `defaultMode: "bypassPermissions"` 不会生效，免得一个仓库替你打开「全部放行」。
+
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` | `anthropic.messages` 接口的 Key、地址（末尾不带 `/v1`）和模型（默认 `claude-opus-5-5`） |
+| `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` | `openai.chat` / `openai.responses` 接口的 Key、地址（末尾带 `/v1`）和模型（必填） |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | 模型分档，见下文 |
+| `GLADOS_CONFIG_DIR` | 配置目录 |
+| `CLAUDE_CONFIG_DIR` | 兼容模式下 Claude Code 配置的位置（默认 `~/.claude`） |
+
+命令行参数会覆盖同名的环境变量。
+
+## 项目说明文件
+
+项目说明是写给 GLaDOS 看的「项目须知」，每次对话都会带上。
+
+- **查找范围**：从工作目录开始，一层层往上找，直到根目录的下一层；用户级配置目录也算一层。
+- **每层只取一个文件**，优先级是 `GLADOS.md` > `AGENTS.md` > `CLAUDE.md`。`CLAUDE.md` 只在兼容模式下才会读。`CLAUDE.local.md` 会跟着同一层的 `CLAUDE.md` 一起读。
+- **引用别的文件**：说明文件里可以用 `@路径` 引用别的文件，最多嵌套 4 层。相对路径按引用它的那个文件来算，代码块里的 `@` 不算。项目说明引用工作目录以外的文件时，要先信任这个项目才会展开。
+- **`rules/` 目录**里的文件也会被读进来，按目录递归读取。
+
+## 模型分档
+
+你可以给子任务准备大小不同的模型：小模型便宜、快，适合找文件、读代码这类杂活；大模型留给真正的难题。
+
+配置时借用四个常见的模型别名作为配置项，模型看到的则是 GLaDOS 自己的档位名：
+
+| 环境变量 | 模型看到的档位 | 适合做什么 |
+|---|---|---|
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | mini | 快速、便宜，找文件、读文件这类简单活 |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | standard | 日常工作 |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | grand | 难题和需要长链推理的任务 |
+| `ANTHROPIC_DEFAULT_FABLE_MODEL` | titan | 最强也最贵，只用在最难的问题上 |
+
+- 只有配置了的档位才会出现在子 agent 的模型选项里，另外总有一个 `inherit`，表示和主对话用同一个模型。
+- 自定义子 agent 文件里的 `model` 字段也写这几个档位名。
+- 模型只知道档位名，看不到具体用的是哪个模型，它按活的难易来挑。
+
+## 优先级
+
+同一项设置有好几个来源时：
+
+1. **公司策略**永远排第一，见[公司策略](06-permissions.md#公司策略)。
+2. **GLaDOS 自己的配置**排在 Claude Code 的配置前面，不分用户级还是项目级。
+3. **权限规则是个例外**：所有来源的规则合并在一起，按「拦截 > 要问 > 放行」生效。
+4. **MCP 服务**按这个顺序：`--mcp-config` > `.glados/mcp.json` > `<配置目录>/mcp.json` > Claude Code 的配置。同名的服务整条采用优先级高的那份，不会逐个字段合并。
+5. **同名技能**按这个顺序：公司下发 > GLaDOS 用户级 > GLaDOS 项目级 > Claude Code 用户级 > Claude Code 项目级。
+
+## 兼容 Claude Code 的配置
+
+如果你已经在用 Claude Code，可以加上 `--claude-code-policy` 参数打开兼容模式。这时 GLaDOS 会**额外**读取：
+
+- 公司下发给 Claude Code 的托管策略；
+- `~/.claude/` 和项目里 `.claude/` 下的设置、技能、子 agent、命令和插件；
+- `CLAUDE.md`、`CLAUDE.local.md`；
+- `~/.claude.json` 和 `.mcp.json` 里的 MCP 服务。
+
+GLaDOS 只读不写，不会往 `~/.claude` 里写任何东西，插件数据也放在自己的配置目录下。两边设置冲突时，以 GLaDOS 自己的为准。
+
+这个模式适合两种情况：一是想直接复用已经攒下的技能、MCP 服务和规则；二是公司给 Claude Code 下发了策略，并要求 GLaDOS 一样遵守。

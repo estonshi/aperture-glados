@@ -1,0 +1,123 @@
+# 扩展
+
+用得越久，你越会发现有些事反复在做：同样的提示词、同样的排查步骤、同样要接的外部系统。GLaDOS 提供了几种方式，把这些沉淀下来：
+
+- 个人的扩展放在配置目录（默认 `~/.config/glados/`）下；
+- 项目的扩展放在仓库的 `.glados/` 下，可以提交进去和团队共享。
+
+## 技能（Skills）
+
+技能是一份「做某件事的方法」，模型在需要时会自己调用，你也可以用斜杠命令直接触发。一个技能就是一个目录，里面放一个 `SKILL.md`：
+
+```
+.glados/skills/release-notes/SKILL.md
+```
+
+```markdown
+---
+description: 根据最近的提交写发布说明。用户要写 release notes 时用。
+allowed-tools: Bash(git log *)
+---
+最近的提交：
+!`git log --oneline -20`
+
+按「新功能 / 修复 / 其他」三类整理，写成中文的发布说明。$ARGUMENTS
+```
+
+- **`description`** 决定模型什么时候想到用它，要把「做什么、什么时候用」写清楚。
+- **直接触发**：输入 `/release-notes 只要修复`，后面的文字会填进 `$ARGUMENTS`。
+- **加载时先跑命令**：正文里的 `` !`命令` ``（或者 ` ```! ` 代码块）会在技能加载时执行，用输出替换掉原文。这些命令受以下约束：
+  - 只有 `allowed-tools` 放行了的才会执行，拦截规则照样有效；
+  - 有一条没放行，这次加载就会失败；
+  - 搜索类命令（如 `grep`）没搜到、返回 1，不算失败；
+  - `allowed-tools` 只在加载这个技能的那一轮生效；
+  - 在 `settings.json` 里设置 `"disableSkillShellExecution": true` 可以关掉这个功能，命令会被替换成一段占位文字。
+- **查找范围**：项目技能从工作目录往上一直找到仓库根目录，沿途每一层的 `.glados/skills/` 都算。
+
+## 自定义子 agent
+
+子 agent 是一个有专门分工的助手，比如代码审查员、测试编写员。主对话可以把活派给它，它干完把结论带回来。定义文件放在 `agents/<名字>.md`：
+
+```markdown
+---
+name: reviewer
+description: 审查代码改动，找 bug 和风险。改完代码后用它复查。
+tools: Read, Grep, Glob
+model: grand
+---
+你是严格的代码审查者。只报真实问题，按严重程度排序，每条给出文件和行号。
+```
+
+- **支持的字段**：`name`、`description`、`tools`、`disallowedTools`、`model`、`effort`、`maxTurns`、`background`，其他字段会被忽略。
+- **`model`** 写档位名（mini / standard / grand / titan）或者 `inherit`，见[模型分档](05-configuration.md#模型分档)。写了没配置的档位时，会退回主对话的模型并给出警告。
+- **内置三个子 agent**：general-purpose（通用）、Explore（只读，找代码）、Plan（只读，出方案）。你定义一个同名的，就会替换掉内置的。
+- **同名时的优先级**：宿主应用传入的 > GLaDOS 项目级 > GLaDOS 用户级 > Claude Code 项目级 > Claude Code 用户级 > 插件 > 内置。
+
+## 自定义斜杠命令
+
+把常用的提示词存成文件 `commands/<名字>.md`，以后输入 `/名字` 就会把正文当作提示词发出去。子目录会成为名字的一部分，比如 `commands/frontend/component.md` 对应 `/frontend:component`。
+
+- 支持 `$ARGUMENTS`、`allowed-tools`、`argument-hint`、`disable-model-invocation`。
+- 命令名只能用小写，写成大写会自动转成小写并给出警告。
+- 命令和技能共用一个列表。同一级里重名时，技能优先。
+
+## 插件
+
+插件把命令、技能、子 agent、hooks、MCP 服务打成一个包，方便分发和整体开关。插件安装在 `<配置目录>/plugins/` 下，在 `settings.json` 的 `enabledPlugins` 里决定开哪些；也可以用 `--plugin-dir` 临时加载一个目录，这种方式不受开关控制。
+
+- **会加载的内容**：插件里的 `commands/`、`skills/`、`agents/`、`hooks/hooks.json`、`.mcp.json`，以及 `bin/`（会加进 shell 命令的 PATH）。
+- **名字带上插件前缀**：`/插件:命令`、`插件:技能`、`插件:agent`；插件带的 MCP 工具叫 `mcp__plugin_<插件>_<服务>__<工具>`。
+- **可用的变量**：hooks、MCP 配置和正文里可以用 `${CLAUDE_PLUGIN_ROOT}`、`${CLAUDE_PLUGIN_DATA}`、`${CLAUDE_PROJECT_DIR}`，会自动展开。
+- **暂不支持**：`userConfig`、`.mcpb` 包、`lspServers`、`outputStyles`、`monitors`、`themes`、`workflows`、`dependencies`，以及插件自带的 `settings.json`。
+- **GLaDOS 只负责加载，不负责安装**。安装由宿主应用来做，比如 aperture-desktop 的插件市场；你也可以手动放进 `plugins/` 目录。
+
+## MCP 服务
+
+MCP 让 GLaDOS 能用上外部系统的能力，比如 issue 跟踪、数据库、内部 API。配置写在 `mcp.json` 里：
+
+```json
+{
+  "mcpServers": {
+    "github": { "type": "http", "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" } },
+    "db": { "command": "npx", "args": ["-y", "@example/db-mcp"], "env": { "DB_URL": "${DB_URL:-postgres://localhost/dev}" } }
+  }
+}
+```
+
+- **连接方式**：支持本地进程（stdio）和 Streamable HTTP（`"type": "http"`）。`sse`、`ws` 类型会被跳过，并在状态里标出来。
+- **变量**：支持 `${VAR}` 和 `${VAR:-默认值}`。为了安全，远程服务的 `url` 和 `headers` 不会展开模型接口 Key 这类凭据变量。
+- **配置来源和优先级**：`--mcp-config`（可以给多个）> `.glados/mcp.json` > `<配置目录>/mcp.json` > 兼容模式下 Claude Code 的配置。加上 `--strict-mcp-config` 则只用 `--mcp-config` 给的。
+- **项目里的服务**：对话界面第一次遇到时会逐个问你：启用、这个项目以后都启用、不启用。你的选择记在 `.glados/settings.local.json` 里。无头模式和 serve 不问，直接连接。
+- **OAuth 登录**：对话中不会弹出浏览器，需要登录的服务会显示 `needs-auth`。在终端里完成登录：
+
+  ```bash
+  glados mcp list            # 查看各个服务的状态
+  glados mcp login github    # 打开浏览器登录，凭据保存在 <配置目录>/mcp-credentials.json
+  glados mcp logout github
+  ```
+
+  对话里也可以用 `/mcp login <服务名>`。登录后，正在运行的会话重连时会自动用上新的凭据。配置里已经写了 `headers.Authorization` 的服务不走 OAuth。
+- **审批**：`default` 模式下使用 MCP 工具需要确认。想放行某个服务的全部工具，在放行规则里写 `mcp__<服务名>`。
+- **子 agent 也能用**：MCP 服务对整个 agent 生效，子 agent 也能调用。工具数量多的时候按需搜索加载，不会一次全部塞进上下文。
+
+## 长期记忆
+
+你可以让 GLaDOS「记住」一些事，比如你的偏好、项目里的长期约定，它会用 `memory_save` 存下来，以后的对话都会带上；不再需要时用 `memory_forget` 删掉。记忆分两级：
+
+- 全局：`<配置目录>/memory/`
+- 项目：`<仓库根目录>/.glados/memory/`（不在仓库里时放在工作目录下）
+
+每条记忆是一个 Markdown 文件，你可以直接打开编辑或删除。在 `default` 模式下写入记忆需要确认，在 `plan` 模式下不允许写入。
+
+## Hooks
+
+hooks 让你在特定时刻自动运行一段命令，比如改完文件后自动格式化、执行命令前做一道检查、对话结束时发个通知。配置写在 `settings.json` 的 `hooks` 里，支持这些时机：PreToolUse、PostToolUse、PostToolBatch、UserPromptSubmit、Stop、SubagentStart、SubagentStop、PreCompact、SessionStart、SessionEnd、Notification。
+
+几点说明：
+
+- **类型**：只支持 `type: "command"`；`prompt`、`agent`、`http` 类型会被跳过，并给出警告。
+- **传给 hook 的内容**：`tool_response` 是工具结果的文本；`transcript_path` 指向 GLaDOS 的会话文件。
+- **Notification**：只在有人能回应时（对话界面或者宿主应用）才会触发，无头模式下不会触发。
+- **公司策略限制**：公司策略设置了 `allowManagedHooksOnly` 时，只运行公司下发的 hooks。
+- **PreToolUse 的放行**：PreToolUse 返回「放行」时，跳过的只是权限模式本身要求的那次确认；配置里明确写了「要问」的规则照样会问。
+- **Stop 的反馈**：Stop 类 hook 给出的反馈，模型会照着去做。
