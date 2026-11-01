@@ -1,0 +1,13 @@
+{"cwd":"<work>","model":"claude-opus-5-5","sessionId":"<id1>","type":"session"}
+{"commands":[{"description":"Start over with an empty context.","name":"clear"},{"description":"Summarize the conversation to free context.","hint":"[instructions]","name":"compact"},{"description":"Show what the context is made of.","name":"context"},{"description":"Copy the conversation, or all but its last n turns, into a new session.","hint":"[n]","name":"fork"},{"description":"List the available commands.","name":"help"},{"description":"Show MCP servers, or sign in to one","hint":"[login <server>]","name":"mcp"},{"description":"Undo the last n turns (default 1).","hint":"[n]","name":"rewind"},{"description":"Show token usage and context size.","name":"usage"}],"type":"commands"}
+{"caps":{"interject":true,"rewind":true,"stopTasks":true,"toBackground":true},"type":"capabilities"}
+{"effort":"high","efforts":[{"label":"default","value":"default"},{"label":"low","value":"low"},{"label":"medium","value":"medium"},{"label":"high","value":"high"},{"label":"xhigh","value":"xhigh"},{"label":"max","value":"max"}],"mode":"default","model":"claude-opus-5-5","models":[],"modes":[{"hint":"写操作需审批","label":"默认","value":"default"},{"hint":"改文件不再问，跑命令照样问","label":"自动接受编辑","value":"acceptEdits"},{"hint":"只读不写","label":"只读规划","value":"plan"},{"hint":"危险操作才问，其余直接放行；本地规则，不调模型、不用等","label":"规则判断","value":"rules"},{"hint":"什么都不问；被策略禁用时会报错","label":"全部放行","value":"bypassPermissions"}],"type":"config_options"}
+{"messageId":"u1","type":"user_anchor"}
+{"messageId":"u1","type":"message_read"}
+{"text":"main ","type":"text_delta"}
+{"text":"answer","type":"text_delta"}
+{"type":"usage","usage":{"cacheCreationTokens":0,"cacheReadTokens":0,"inputTokens":10,"outputTokens":5}}
+{"max":1000000,"type":"context","used":15}
+{"stopReason":"end_turn","type":"done"}
+{"event":{"id":"<id2>","input":{"file_path":"a.txt"},"kind":"read","name":"Read","status":"in_progress","title":"Read: a.txt","type":"tool_call"},"rid":"r1","type":"side_event"}
+{"event":{"content":"     1\thello\n","id":"<id2>","status":"completed","type":"tool_result"},"rid":"r1","type":"side_event"}

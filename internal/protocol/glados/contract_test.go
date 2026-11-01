@@ -1,6 +1,7 @@
 package glados
 
 import (
+	"maps"
 	"os"
 	"sync"
 	"testing"
@@ -8,11 +9,33 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-var (
-	schemaOnce sync.Once
-	schema     *jsonschema.Schema
-	schemaErr  error
-)
+var schemas sync.Map // 文件名 → func() (*jsonschema.Schema, error)，每份只编译一次
+
+// loadSchema 读 testdata 里 App 类型生成的 schema。
+func loadSchema(t *testing.T, file string) *jsonschema.Schema {
+	t.Helper()
+	load, _ := schemas.LoadOrStore(file, sync.OnceValues(func() (*jsonschema.Schema, error) {
+		f, err := os.Open("testdata/" + file)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		doc, err := jsonschema.UnmarshalJSON(f)
+		if err != nil {
+			return nil, err
+		}
+		c := jsonschema.NewCompiler()
+		if err := c.AddResource(file, doc); err != nil {
+			return nil, err
+		}
+		return c.Compile(file)
+	}))
+	s, err := load.(func() (*jsonschema.Schema, error))()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
 
 // gladosOnly 是 App 的 AgentEvent 里没有的事件，provider 不认识就忽略（dev-docs/08-protocol.md §8.3）。
 var gladosOnly = map[string]bool{"anomaly": true, "notice": true}
@@ -26,28 +49,30 @@ func checkEvent(t *testing.T, ev map[string]any) {
 	if gladosOnly[ev["type"].(string)] {
 		return
 	}
-	schemaOnce.Do(func() {
-		f, err := os.Open("testdata/agent-event.schema.json")
-		if err != nil {
-			schemaErr = err
-			return
-		}
-		defer f.Close()
-		doc, err := jsonschema.UnmarshalJSON(f)
-		if err != nil {
-			schemaErr = err
-			return
-		}
-		c := jsonschema.NewCompiler()
-		if schemaErr = c.AddResource("agent-event.schema.json", doc); schemaErr == nil {
-			schema, schemaErr = c.Compile("agent-event.schema.json")
-		}
-	})
-	if schemaErr != nil {
-		t.Fatal(schemaErr)
-	}
-	if err := schema.Validate(ev); err != nil {
+	if err := loadSchema(t, "agent-event.schema.json").Validate(ev); err != nil {
 		t.Errorf("event %v does not match App's AgentEvent: %v", ev, err)
+	}
+}
+
+// resultSchemas 是 App 直接当自己类型用的方法返回值；gladosExtra 是返回值里 App 类型没有的 glados 扩展字段，校验前去掉。
+var (
+	resultSchemas = map[string]string{"session/info": "session-info.schema.json", "session/rewind": "rewind-result.schema.json"}
+	gladosExtra   = map[string][]string{"session/info": {"plugins", "agents"}}
+)
+
+// checkResult 用 App 类型生成的 schema 校验方法返回值，别的方法不管。
+func checkResult(t *testing.T, method string, res map[string]any) {
+	t.Helper()
+	file, ok := resultSchemas[method]
+	if !ok {
+		return
+	}
+	v := maps.Clone(res)
+	for _, k := range gladosExtra[method] {
+		delete(v, k)
+	}
+	if err := loadSchema(t, file).Validate(v); err != nil {
+		t.Errorf("%s returned %v, which does not match App's type: %v", method, res, err)
 	}
 }
 
@@ -58,8 +83,16 @@ func TestContractCatchesDrift(t *testing.T) {
 		{"type": "tool_call", "id": "c1", "name": "Read"},
 		{"type": "no_such_event"},
 	} {
-		if err := schema.Validate(bad); err == nil {
+		if err := loadSchema(t, "agent-event.schema.json").Validate(bad); err == nil {
 			t.Errorf("%v passed the schema", bad)
+		}
+	}
+	for file, bad := range map[string]map[string]any{
+		"rewind-result.schema.json": {"ok": "yes"},
+		"session-info.schema.json":  {"mcp": []any{map[string]any{"name": "x", "status": "up"}}},
+	} {
+		if err := loadSchema(t, file).Validate(bad); err == nil {
+			t.Errorf("%s: %v passed the schema", file, bad)
 		}
 	}
 }

@@ -1,0 +1,116 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "ContextCategory": {
+      "additionalProperties": false,
+      "description": "kind 沿用 SDK 的分法：deferred 是按需加载、不占窗口的工具，buffer 是自动压缩预留。",
+      "properties": {
+        "kind": {
+          "enum": [
+            "used",
+            "free",
+            "buffer",
+            "deferred"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "tokens",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "会话信息面板里要问 agent 进程才有的部分（PLAN §22）；kind 沿用 SDK 的分法，deferred 是不占窗口的按需加载工具。",
+  "properties": {
+    "context": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/definitions/ContextCategory"
+          },
+          "type": "array"
+        },
+        "max": {
+          "type": "number"
+        },
+        "used": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "max",
+        "categories"
+      ],
+      "type": "object"
+    },
+    "mcp": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "connected",
+              "failed",
+              "needs-auth",
+              "pending",
+              "disabled",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "tools": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "skills": {
+      "description": "source 是各家原样的来源名（Claude 的 userSettings、Codex 的 user / repo），path 是 SKILL.md 的绝对路径，没文件的内置 skill 没有。",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

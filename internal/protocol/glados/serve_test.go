@@ -22,7 +22,8 @@ type host struct {
 	in     *io.PipeWriter
 	frames chan map[string]any
 	events []map[string]any
-	raw    int // potatos/event 通知的个数
+	log    []map[string]any // 收到的事件原样留一份，waitEvent 不改它，黄金文件用
+	raw    int              // potatos/event 通知的个数
 	nextID int
 	done   chan error
 }
@@ -66,6 +67,7 @@ func (h *host) next() map[string]any {
 			ev := f["params"].(map[string]any)
 			checkEvent(h.t, ev)
 			h.events = append(h.events, ev)
+			h.log = append(h.log, ev)
 		}
 		return f
 	case <-time.After(15 * time.Second):
@@ -87,6 +89,9 @@ func (h *host) call(method string, params any) (map[string]any, map[string]any) 
 		if id, ok := f["id"].(float64); ok && int(id) == h.nextID {
 			res, _ := f["result"].(map[string]any)
 			e, _ := f["error"].(map[string]any)
+			if e == nil {
+				checkResult(h.t, method, res)
+			}
 			return res, e
 		}
 	}

@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {},
+  "properties": {
+    "deletions": {
+      "type": "number"
+    },
+    "error": {
+      "type": "string"
+    },
+    "files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "filesError": {
+      "type": "string"
+    },
+    "insertions": {
+      "type": "number"
+    },
+    "keepUpTo": {
+      "description": "对话要退到的那条记录（这条消息的前一条）；null 表示它就是第一条，对话整个清空；不带说明 agent 已经自己退好了（Codex）。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ok": {
+      "description": "对话能不能退；文件退不了另写在 filesError，用户可以只退对话（PLAN §32.4）。",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "ok"
+  ],
+  "type": "object"
+}
