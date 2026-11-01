@@ -320,3 +320,32 @@ func TestProjectMCPPrompt(t *testing.T) {
 		t.Errorf("settings.local.json: %s", b)
 	}
 }
+
+// -p 没人能批：命中 ask 规则的调用照 Claude Code 拒掉，bypass 也一样，模型拿到拒绝、拿不到内容。
+func TestPrintDeniesAskRule(t *testing.T) {
+	for _, mode := range []string{"default", "bypassPermissions"} {
+		model := &fakemodel.Model{Replies: []fakemodel.Reply{{Tool: "Read", In: `{"file_path":".env"}`}, {Text: "could not read it"}}}
+		srv := httptest.NewServer(model)
+		work, confDir := t.TempDir(), t.TempDir()
+		if err := os.MkdirAll(filepath.Join(work, ".glados"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{".env": "TOKEN=x\n", ".glados/settings.json": `{"permissions":{"ask":["Read(./.env)"]}}`} {
+			if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := testConfig(t, srv.URL, work, confDir)
+		cfg.PermissionMode = mode
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var out, errOut bytes.Buffer
+		if code := runPrint(ctx, cfg, Options{Print: true, Prompt: "read .env"}, strings.NewReader(""), &out, &errOut); code != 0 {
+			t.Errorf("%s: code %d stderr %q", mode, code, errOut.String())
+		}
+		if req := model.LastRequest(); !strings.Contains(req, "No one is available to approve this call.") || strings.Contains(req, "TOKEN=x") {
+			t.Errorf("%s: the read should be denied: %s", mode, req)
+		}
+		cancel()
+		srv.Close()
+	}
+}
