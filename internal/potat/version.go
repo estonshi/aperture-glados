@@ -1,6 +1,11 @@
 package potat
 
-import "runtime/debug"
+import (
+	"runtime/debug"
+	"strings"
+
+	"github.com/estonshi/aperture-potatos/spec"
+)
 
 const potatosModule = "github.com/estonshi/aperture-potatos"
 
@@ -20,3 +25,6 @@ func PotatosVersion() string {
 	}
 	return "unknown"
 }
+
+// SpecVersion 是链接的 potatOS 实现的 spec 版本，取法跟内核写进会话文件的一样。
+func SpecVersion() string { return strings.TrimSpace(spec.MustText("VERSION")) }

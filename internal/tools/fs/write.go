@@ -61,12 +61,17 @@ func Write(ws *Workspace) kernel.Tool {
 		if err := ws.snapshot(root, tc, loc); err != nil {
 			return kernel.ToolResult{}, err
 		}
+		var old []byte
+		if existed {
+			old, _ = root.ReadFile(loc.Rel) // 只为算增删行数，读不到当新文件
+		}
 		if err := root.MkdirAll(filepath.Dir(loc.Rel), 0o755); err != nil {
 			return kernel.ErrorResult("Cannot create the directory for %s: %v", in.FilePath, err), nil
 		}
 		if err := root.WriteFile(loc.Rel, []byte(in.Content), mode); err != nil {
 			return kernel.ErrorResult("Cannot write %s: %v", in.FilePath, err), nil
 		}
+		ws.countChange(string(old), in.Content)
 		if fi, err := root.Stat(loc.Rel); err == nil {
 			ws.markRead(sid, loc.Abs(), fi)
 		}

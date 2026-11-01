@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/estonshi/aperture-glados/internal/fakemodel"
+	"github.com/estonshi/aperture-glados/internal/potat"
 )
 
 // host 扮演 App 的 provider：一行一个请求写进 stdin，从 stdout 读帧，每一行都必须是合法的 JSON。
@@ -131,7 +132,7 @@ func TestSendApproveToolDone(t *testing.T) {
 	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
 
 	res, e := h.call("initialize", map[string]any{"protocolVersion": 1, "client": map[string]any{"name": "test"}})
-	if e != nil || res["protocolVersion"] != 1.0 {
+	if e != nil || res["protocolVersion"] != 1.0 || res["spec"] != potat.SpecVersion() || res["spec"] == "" {
 		t.Fatalf("initialize: %v %v", res, e)
 	}
 	if _, e := h.call("session/send", map[string]any{"text": "hi"}); e == nil || e["code"] != -32003.0 {

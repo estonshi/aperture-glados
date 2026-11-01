@@ -95,8 +95,8 @@ func commandCard(name string, data json.RawMessage) map[string]any {
 			_, model, _ := strings.Cut(key, "/") // 键是「api/模型」
 			models = append(models, map[string]any{"model": model, "input": max(u.Input-u.CacheRead-u.CacheWrite, 0), "output": u.Output, "cacheRead": u.CacheRead, "cacheWrite": u.CacheWrite})
 		}
-		// 花费、耗时、增删行数 glados 还拿不到，填 0（2026-10-29 定）。
-		return map[string]any{"kind": "usage", "costUSD": 0, "apiMs": 0, "totalMs": 0, "added": 0, "removed": 0, "models": models, "limits": nil, "limitsNote": "GLaDOS 还查不到额度和花费"}
+		// 不给 costUSD：glados 不知道模型价格，App 不显示那一行，另附模型提供商 Key 的花费（2026-11-01 定）；用时、总时长、增删行数由 pump 补。
+		return map[string]any{"kind": "usage", "models": models, "limits": nil, "limitsNote": "模型提供商没有订阅额度"}
 	}
 	return nil
 }

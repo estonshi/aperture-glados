@@ -397,6 +397,9 @@ func (a *Agent) RevertFiles(sess *Session, groups []string, dryRun bool) (Revert
 	return RevertReport{Files: r.Files, Insertions: r.Insertions, Deletions: r.Deletions}, err
 }
 
+// CodeChanges 是这个进程里 Edit、Write 累计增加和删除的行数（/usage）。
+func (a *Agent) CodeChanges() (added, removed int) { return a.ag.CodeChanges() }
+
 // SideAsk 是一次旁路提问；Model、Effort、BaseURL 有一个不空就另开一个旁路问完扔掉。
 type SideAsk struct {
 	Question string

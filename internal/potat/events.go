@@ -83,6 +83,12 @@ type MessageCompleted struct {
 	Copy       bool    `json:"copy,omitempty"` // 回滚、压缩开新 epoch 时把留下的行复制一遍，内容以前已经给过前端
 }
 
+// StepCompleted 是一次模型调用结束，DurationMs 是这次调用的耗时。
+type StepCompleted struct {
+	MessageID  string `json:"message_id"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
 // MessageDiscarded 表示已渲染的增量要清掉（重试或拒答）。
 type MessageDiscarded struct {
 	MessageID string `json:"message_id"`
@@ -248,6 +254,8 @@ func fromPayload(p event.Payload) any {
 	case *event.MessageCompleted:
 		m := d.Message
 		return &MessageCompleted{MessageID: m.ID, Role: string(m.Role), Content: fromContent(m.Content), StopReason: m.StopReason, Partial: d.Partial, Copy: m.CopyOf != ""}
+	case *event.StepCompleted:
+		return &StepCompleted{MessageID: d.MessageID, DurationMs: d.DurationMs}
 	case *event.MessageDiscarded:
 		return &MessageDiscarded{MessageID: d.MessageID, Reason: d.Reason}
 	case *event.ReasoningDelta:

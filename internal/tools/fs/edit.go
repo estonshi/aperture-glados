@@ -99,6 +99,7 @@ func Edit(ws *Workspace) kernel.Tool {
 		if err := root.WriteFile(loc.Rel, []byte(updated), fi.Mode().Perm()); err != nil {
 			return kernel.ErrorResult("Cannot write %s: %v", in.FilePath, err), nil
 		}
+		ws.countChange(content, updated)
 		if fi, err := root.Stat(loc.Rel); err == nil {
 			ws.markRead(sid, loc.Abs(), fi)
 		}

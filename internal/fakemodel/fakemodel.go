@@ -18,13 +18,14 @@ type Model struct {
 	requests []string
 }
 
-// Reply 是一次回复：Tool 非空时回一个工具调用，In 是它的 JSON 参数，否则回 Text；Reject 非空时回 400 和这句错误；Thinking 非空时先回一段思考。
+// Reply 是一次回复：Tool 非空时回一个工具调用，In 是它的 JSON 参数，否则回 Text；Reject 非空时回 400 和这句错误；Thinking 非空时先回一段思考；Cut 时 Text 流完不收尾，发一个 overloaded 错误，内核会重试。
 type Reply struct {
 	Text     string
 	Tool     string
 	In       string
 	Reject   string
 	Thinking string
+	Cut      bool
 }
 
 func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +82,10 @@ func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev("content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "text", "text": ""}})
 		for _, part := range strings.SplitAfter(rp.Text, " ") {
 			ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "text_delta", "text": part}})
+		}
+		if rp.Cut {
+			ev("error", map[string]any{"type": "error", "error": map[string]string{"type": "overloaded_error", "message": "Overloaded"}})
+			return
 		}
 	}
 	ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})

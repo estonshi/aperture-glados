@@ -26,6 +26,8 @@ type Workspace struct {
 	mu      sync.Mutex
 	reads   map[string]map[string]stamp // 会话 id → 绝对路径 → 上次读或写之后的状态
 	current map[string]string           // 根会话 id → 最近一条带 uuid 的输入，子 agent 和后台任务改的文件记到它名下
+	added   int                         // 这个进程里 Edit、Write 累计增删的行数，/usage 照 CC 报
+	removed int
 }
 
 // stamp 用来判断文件在模型读过之后有没有被别人改过。

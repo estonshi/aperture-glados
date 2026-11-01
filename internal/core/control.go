@@ -35,6 +35,9 @@ func (a *Agent) RevertFiles(sessionID string, groups []string, dryRun bool) (fs.
 	return a.ws.Revert(sessionID, groups, dryRun)
 }
 
+// CodeChanges 是这个进程里 Edit、Write 累计增加和删除的行数（/usage）。
+func (a *Agent) CodeChanges() (added, removed int) { return a.ws.CodeChanges() }
+
 // SideAsk 是一次旁路提问；Model、Effort、BaseURL 有一个不空就另开一个旁路，问完扔掉，常用的那个不动。
 type SideAsk struct {
 	Question string

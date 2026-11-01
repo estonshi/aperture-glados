@@ -173,6 +173,21 @@ func (w *Workspace) revertOne(sessionID, abs string, e snapshotEntry, dir string
 }
 
 // lineChanges 按行的多重集合计数，行被挪动时会多算，给回滚提示用够了。
+// countChange 记下一次写文件的增删行数。
+func (w *Workspace) countChange(from, to string) {
+	ins, del := lineChanges(from, to)
+	w.mu.Lock()
+	w.added, w.removed = w.added+ins, w.removed+del
+	w.mu.Unlock()
+}
+
+// CodeChanges 是这个进程里 Edit、Write 累计增加和删除的行数。
+func (w *Workspace) CodeChanges() (added, removed int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.added, w.removed
+}
+
 func lineChanges(from, to string) (ins, del int) {
 	count := map[string]int{}
 	for _, l := range splitLines(from) {

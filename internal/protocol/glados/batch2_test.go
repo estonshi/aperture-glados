@@ -381,3 +381,116 @@ func TestAskRuleBeatsModeAllow(t *testing.T) {
 	h.call("session/close", map[string]any{})
 	<-h.done
 }
+
+// 模型流到一半出错重试：已经发出去的半段正文和思考照原样撤回，App 上只留重试后的那段。
+func TestTextRetract(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Thinking: "let me see", Text: "half of it", Cut: true}, {Text: "the full answer"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "go")
+	var text, thinking string
+	var retracts []string
+	for _, ev := range h.events {
+		switch ev["type"] {
+		case "text_delta":
+			text += ev["text"].(string)
+		case "thinking":
+			thinking += ev["text"].(string)
+		case "text_retract":
+			r := ev["text"].(string)
+			retracts = append(retracts, fmt.Sprint(ev["thinking"] == true, ":", r))
+			if ev["thinking"] == true {
+				thinking = strings.TrimSuffix(thinking, r)
+			} else {
+				text = strings.TrimSuffix(text, r)
+			}
+		}
+	}
+	if strings.Join(retracts, ",") != "false:half of it,true:let me see" {
+		t.Errorf("retracts %v", retracts)
+	}
+	if text != "the full answer" || thinking != "" {
+		t.Errorf("after the retracts the App would show text %q thinking %q", text, thinking)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}
+
+// /usage 的卡片带上调模型用时、总时长和 Edit、Write 累计增删的行数，不带花费（glados 不知道价格）。
+func TestUsageCardNumbers(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{
+		{Tool: "Write", In: `{"file_path":"a.txt","content":"a\nb\nc\n"}`},
+		{Tool: "Edit", In: `{"file_path":"a.txt","old_string":"b\n","new_string":"x\ny\n"}`},
+		{Text: "done"},
+	}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"permissionMode": "bypassPermissions"})); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "write and edit")
+	time.Sleep(20 * time.Millisecond)
+	h.turn("u2", "/usage")
+	var got map[string]any
+	for _, ev := range h.events {
+		if ev["type"] == "card" {
+			got = ev["card"].(map[string]any)
+		}
+	}
+	if got == nil || got["kind"] != "usage" {
+		t.Fatalf("no usage card: %v", h.events)
+	}
+	if _, ok := got["costUSD"]; ok {
+		t.Errorf("costUSD should be left out: %v", got)
+	}
+	if got["added"] != 5.0 || got["removed"] != 1.0 {
+		t.Errorf("added %v removed %v, want 5 and 1", got["added"], got["removed"])
+	}
+	if api, total := got["apiMs"].(float64), got["totalMs"].(float64); api < 0 || total < 20 || api > total {
+		t.Errorf("apiMs %v totalMs %v", api, total)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}
+
+// resume.at 跟 fork 一样认 {before} 和 {upTo}：恢复以后对话原地截到那里，模型看不到后面的。
+func TestResumeAt(t *testing.T) {
+	for _, at := range []map[string]any{{"before": "u2"}, {"upTo": "u1"}} {
+		model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "one"}, {Text: "two"}, {Text: "three"}}}
+		srv := httptest.NewServer(model)
+		work, confDir := t.TempDir(), t.TempDir()
+		h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+		h.call("initialize", map[string]any{"protocolVersion": 1})
+		res, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil))
+		if e != nil {
+			t.Fatal(e)
+		}
+		sid := res["sessionId"].(string)
+		h.turn("u1", "first question")
+		h.turn("u2", "second question")
+		h.call("session/close", map[string]any{})
+		<-h.done
+
+		h = startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+		h.call("initialize", map[string]any{"protocolVersion": 1})
+		if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"resume": map[string]any{"sessionId": sid, "at": at}})); e != nil {
+			t.Fatalf("%v: %v", at, e)
+		}
+		h.turn("u3", "third question")
+		if req := model.LastRequest(); !strings.Contains(req, "first question") || strings.Contains(req, "second question") || strings.Contains(req, `"two"`) {
+			t.Errorf("%v: the resumed session should end after the first exchange: %s", at, req)
+		}
+		h.call("session/close", map[string]any{})
+		<-h.done
+		srv.Close()
+	}
+}

@@ -17,8 +17,11 @@ type pump struct {
 	s     *server
 	uuids *uuidMap
 
-	streamed map[string]bool // 消息 id → 发过 text_delta，没发过的在 message.completed 补整段
-	plans    map[string]bool // TodoWrite 的调用只发 plan，它的结果不出工具卡
+	streamed map[string]bool   // 消息 id → 发过 text_delta，没发过的在 message.completed 补整段
+	shown    map[string]*shown // 消息 id → 已经发给 App 的正文和思考，这条作废时照原样撤回
+	apiMs    int64             // 这个进程里模型调用的总耗时，/usage 的「调模型用时」，子 agent 也算
+	opened   time.Time         // 会话打开的时刻，/usage 的「总时长」
+	plans    map[string]bool   // TodoWrite 的调用只发 plan，它的结果不出工具卡
 	ctx      potat.ContextInfo
 	running  bool   // 一轮正在跑：这时候跑完的命令不能发 done，不然 App 以为这一轮结束了
 	retrying bool   // 发过重试的状态行，下一条消息开始时清掉
@@ -30,6 +33,7 @@ type pump struct {
 
 	listTasks func() []potat.TaskInfo
 	prompted  func(commandID string) bool
+	changes   func() (added, removed int) // Edit、Write 累计增删的行数，/usage 用
 	tasksMu   sync.Mutex
 	lastTasks string          // 上次发的任务列表，没变就不再发
 	listed    map[string]bool // 列过的后台任务；前台调用的任务结束不发 task_done
@@ -38,8 +42,17 @@ type pump struct {
 	calls map[string]chan struct{} // 工具调用 id → tool_call 发出去后关闭，审批要排在它后面
 }
 
-func newPump(s *server, uuids *uuidMap, listTasks func() []potat.TaskInfo, prompted func(string) bool) *pump {
-	return &pump{s: s, uuids: uuids, listTasks: listTasks, prompted: prompted, streamed: map[string]bool{}, plans: map[string]bool{}, calls: map[string]chan struct{}{}, listed: map[string]bool{}}
+func newPump(s *server, uuids *uuidMap, listTasks func() []potat.TaskInfo, prompted func(string) bool, changes func() (int, int)) *pump {
+	return &pump{s: s, uuids: uuids, listTasks: listTasks, prompted: prompted, changes: changes, streamed: map[string]bool{}, shown: map[string]*shown{}, opened: time.Now(), plans: map[string]bool{}, calls: map[string]chan struct{}{}, listed: map[string]bool{}}
+}
+
+type shown struct{ text, thinking strings.Builder }
+
+func (p *pump) shownOf(id string) *shown {
+	if p.shown[id] == nil {
+		p.shown[id] = &shown{}
+	}
+	return p.shown[id]
 }
 
 func (p *pump) handle(ev potat.Event) {
@@ -61,6 +74,9 @@ func (p *pump) handle(ev potat.Event) {
 		return
 	case *potat.ToolCompleted:
 		p.toolResult(d)
+		return
+	case *potat.StepCompleted:
+		p.apiMs += d.DurationMs
 		return
 	}
 	if parent != "" {
@@ -127,12 +143,25 @@ func (p *pump) handle(ev potat.Event) {
 	case *potat.MessageDelta:
 		if d.Channel == "text" && d.Text != "" {
 			p.streamed[d.MessageID] = true
+			p.shownOf(d.MessageID).text.WriteString(d.Text)
 			p.s.emit(map[string]any{"type": "text_delta", "text": d.Text})
 		}
 	case *potat.ReasoningDelta:
 		if d.Text != "" {
+			p.shownOf(d.MessageID).thinking.WriteString(d.Text)
 			p.s.emit(map[string]any{"type": "thinking", "text": d.Text})
 		}
+	case *potat.MessageDiscarded: // 流到一半要重试或整条作废：重试会从头再流一遍，已经发出去的半段不撤回 App 上就多一截
+		if sh := p.shown[d.MessageID]; sh != nil {
+			if sh.text.Len() > 0 {
+				p.s.emit(map[string]any{"type": "text_retract", "text": sh.text.String()})
+			}
+			if sh.thinking.Len() > 0 {
+				p.s.emit(map[string]any{"type": "text_retract", "text": sh.thinking.String(), "thinking": true})
+			}
+		}
+		delete(p.shown, d.MessageID)
+		delete(p.streamed, d.MessageID)
 	case *potat.MessageCompleted:
 		if d.Role == "assistant" && !d.Copy && !p.streamed[d.MessageID] {
 			for _, b := range d.Content {
@@ -142,6 +171,7 @@ func (p *pump) handle(ev potat.Event) {
 			}
 		}
 		delete(p.streamed, d.MessageID)
+		delete(p.shown, d.MessageID)
 	case *potat.UsageUpdated:
 		if d.Context.UsedTokens > 0 {
 			p.ctx = d.Context // 一次模型调用还没出字就被打断时报的是 0，不能拿它盖掉上一次的占用
@@ -262,6 +292,10 @@ func (p *pump) command(d *potat.CommandCompleted) {
 		stop = "error"
 		p.s.emit(map[string]any{"type": "error", "message": d.Error})
 	} else if card := commandCard(d.Name, d.Data); card != nil {
+		if card["kind"] == "usage" { // potatOS 的 /usage 只有 token，用时、总时长、增删行数 glados 自己记
+			card["apiMs"], card["totalMs"] = p.apiMs, time.Since(p.opened).Milliseconds()
+			card["added"], card["removed"] = p.changes()
+		}
 		p.s.emit(map[string]any{"type": "card", "card": card})
 	} else if d.Text != "" {
 		p.s.emit(map[string]any{"type": "text_delta", "text": d.Text})

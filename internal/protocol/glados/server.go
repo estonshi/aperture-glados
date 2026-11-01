@@ -147,7 +147,7 @@ func (s *server) initialize(params json.RawMessage) (any, error) {
 	if p.ProtocolVersion != 0 && p.ProtocolVersion != ProtocolVersion {
 		return nil, stdio.Errorf(stdio.CodeInvalidParams, "protocol version %d is not supported (want %d)", p.ProtocolVersion, ProtocolVersion)
 	}
-	return map[string]any{"protocolVersion": ProtocolVersion, "glados": s.opt.Version, "potatos": potat.PotatosVersion(), "capabilities": capabilities()}, nil
+	return map[string]any{"protocolVersion": ProtocolVersion, "glados": s.opt.Version, "potatos": potat.PotatosVersion(), "spec": potat.SpecVersion(), "capabilities": capabilities()}, nil
 }
 
 // capabilities 盖在 App 的静态能力表上。
@@ -283,9 +283,6 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	if opened {
 		return nil, stdio.Errorf(stdio.CodeInvalidRequest, "a session is already open; start another process for another session")
 	}
-	if p.Resume != nil && len(p.Resume.At) > 0 {
-		return nil, stdio.Errorf(stdio.CodeUnsupported, "resume.at is not supported: GLaDOS rewinds in place") // 回滚不回 keepUpTo，App 不会带 resumeAt 来
-	}
 	cfg, err := p.config(s.opt)
 	if err != nil {
 		return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
@@ -311,7 +308,16 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 		sess, err = ag.ResumeFork(ctx, from, at)
 	case p.Resume != nil:
 		from = p.Resume.SessionID
-		sess, err = ag.Resume(ctx, from)
+		var at string
+		if before, at, err = resumeCut(cfg.SessionsDir(), from, p.Resume.At); err != nil {
+			closeAgent(ag)
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
+		}
+		if sess, err = ag.Resume(ctx, from); err == nil && at != "" {
+			if err = sess.Rewind(ctx, at); err != nil {
+				_ = sess.Close(ctx)
+			}
+		}
 	default:
 		sess, err = ag.NewSession(ctx)
 	}
@@ -336,7 +342,7 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	ag.OnModeChange(func(mode string) { // 会话建好之后再挂：初始模式由 greet 的 config_options 报
 		s.emit(map[string]any{"type": "config_options", "models": []any{}, "efforts": []any{}, "mode": mode})
 	})
-	pm := newPump(s, uuids, sess.Tasks, sess.Prompted)
+	pm := newPump(s, uuids, sess.Tasks, sess.Prompted, ag.CodeChanges)
 	stop, err := sess.Subscribe(pm.handle, true) // 先订阅再回结果，宿主随后发的消息的事件才不会漏
 	if err != nil {
 		closeAgent(ag)
@@ -473,6 +479,21 @@ func closeAgent(ag *potat.Agent) {
 
 // forkCut 把 fork 的截点换成「截在哪条消息之前」：before 就是这条消息；upTo 是留下这一整轮，截在它后面那条消息之前，
 // 后面没有就整段复制（App 对 GLaDOS 传 upTo，本地事件留到这一轮的回复为止）；upTo 为 null 是第一条消息之前。
+// resumeCut 解析 resume.at（跟 fork 一样是 {before} 或 {upTo}）：恢复以后原地截到那里，App 现在不传，GLaDOS 回滚是原地的。
+func resumeCut(dir, from string, raw json.RawMessage) (before, inputID string, err error) {
+	if len(raw) == 0 {
+		return "", "", nil
+	}
+	var at struct {
+		Before json.RawMessage `json:"before"`
+		UpTo   json.RawMessage `json:"upTo"`
+	}
+	if err := json.Unmarshal(raw, &at); err != nil {
+		return "", "", fmt.Errorf("resume.at: %v", err)
+	}
+	return forkCut(dir, from, at.Before, at.UpTo)
+}
+
 func forkCut(dir, from string, beforeRaw, upToRaw json.RawMessage) (before, inputID string, err error) {
 	if len(beforeRaw) == 0 && len(upToRaw) == 0 {
 		return "", "", nil

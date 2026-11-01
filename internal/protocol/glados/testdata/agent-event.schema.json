@@ -153,6 +153,26 @@
         "text": {
           "type": "string"
         },
+        "thinking": {
+          "type": "boolean"
+        },
+        "type": {
+          "const": "text_retract",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
         "type": {
           "const": "thinking",
           "type": "string"
@@ -759,6 +779,7 @@
             },
             "kind": {
               "const": "usage",
+              "description": "按价目估的花费；GLaDOS 不知道模型价格，不给，界面上就不显示这一行。",
               "type": "string"
             },
             "limits": {
@@ -876,7 +897,6 @@
           },
           "required": [
             "kind",
-            "costUSD",
             "apiMs",
             "totalMs",
             "added",

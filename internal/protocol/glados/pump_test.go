@@ -19,7 +19,7 @@ func TestPumpEvents(t *testing.T) {
 		{ID: "t2", Kind: "tool_exec", Title: "Bash", CallID: "call_8", Status: "running", Foreground: true}, // 前台调用，不进列表
 	}
 	list := running
-	p := newPump(s, &uuidMap{}, func() []potat.TaskInfo { return list }, func(string) bool { return false })
+	p := newPump(s, &uuidMap{}, func() []potat.TaskInfo { return list }, func(string) bool { return false }, func() (int, int) { return 3, 1 })
 	usage, _ := json.Marshal(map[string]any{"usage": map[string]any{"by_model": map[string]any{"anthropic.messages/claude-opus-5-5": map[string]int{"input_tokens": 100, "cache_read_tokens": 60, "output_tokens": 7}}}})
 	for _, d := range []any{
 		&potat.ModelRetry{Attempt: 2, ErrorClass: "rate_limited", Status: 429, DelayMs: 3000},
@@ -76,7 +76,7 @@ func TestPumpEvents(t *testing.T) {
 	}
 	card := got[10]["card"].(map[string]any)
 	m := card["models"].([]any)[0].(map[string]any)
-	if card["kind"] != "usage" || m["model"] != "claude-opus-5-5" || m["input"] != 40.0 || m["cacheRead"] != 60.0 {
+	if card["kind"] != "usage" || m["model"] != "claude-opus-5-5" || m["input"] != 40.0 || m["cacheRead"] != 60.0 || card["added"] != 3.0 || card["removed"] != 1.0 {
 		t.Errorf("usage card %v", card)
 	}
 }
