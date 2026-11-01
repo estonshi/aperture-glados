@@ -55,7 +55,7 @@ func (f *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": rp.Reject}})
-		w.Write(b)
+		_, _ = w.Write(b)
 		return
 	}
 

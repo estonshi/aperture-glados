@@ -265,7 +265,7 @@ func (h mcpLogHandler) WithGroup(name string) slog.Handler {
 
 // watchMCP 跟着之后的状态事件更新（重连、登录后连上）。
 func (a *Agent) watchMCP() error {
-	_, err := a.Agent.SubscribeFunc(func(_ context.Context, ev event.Event) error {
+	_, err := a.SubscribeFunc(func(_ context.Context, ev event.Event) error {
 		if d, ok := ev.Data.(*mcp.ServerStatusEvent); ok {
 			switch d.State {
 			case "ready":

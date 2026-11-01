@@ -247,7 +247,7 @@ func loginCallback(o *config.MCPOAuth) (func(context.Context, string) (string, s
 var openBrowser = mcp.OpenBrowser
 
 // errNoDynamicRegistration 是 CC 的原话。
-var errNoDynamicRegistration = errors.New("Incompatible auth server: does not support dynamic client registration")
+var errNoDynamicRegistration = errors.New("Incompatible auth server: does not support dynamic client registration") //nolint:staticcheck // 照抄原话，大写开头不改
 
 // MCPLogout 删掉这个名字的所有登录凭据。
 func MCPLogout(cfg *config.Config, name string) (bool, error) {

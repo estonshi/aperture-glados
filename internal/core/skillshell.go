@@ -184,7 +184,7 @@ func (k *skillShell) rewrite(ctx context.Context, in skills.RewriteInput) (strin
 			return "", fmt.Errorf(shellNotAllowed, p.cmd)
 		}
 		out, code := k.run(ctx, p.cmd)
-		if code != 0 && !(code == 1 && searchCommand(p.cmd)) {
+		if code != 0 && (code != 1 || !searchCommand(p.cmd)) {
 			return "", fmt.Errorf(shellFailed, p.cmd, code, tail(out, 500))
 		}
 		b.WriteString(out)

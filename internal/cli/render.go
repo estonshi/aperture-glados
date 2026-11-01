@@ -160,7 +160,7 @@ func (r *renderer) write(b *textBlock, upto string) {
 		out.WriteString(line)
 	}
 	b.written = len(upto)
-	io.WriteString(r.out, out.String())
+	_, _ = io.WriteString(r.out, out.String())
 }
 
 // finish 写完一段文字剩下的部分并换行，然后忘掉它。

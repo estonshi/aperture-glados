@@ -200,8 +200,8 @@ func (p *pump) handle(ev potat.Event) {
 
 // read 发 message_read：这几条消息真的送进了模型（turn.started 或轮中插话）。
 func (p *pump) read(inputIDs []string) {
-	p.s.sendMu.Lock() // 等 send 把对应关系记好
-	p.s.sendMu.Unlock()
+	p.s.sendMu.Lock()   // 等 send 把对应关系记好
+	p.s.sendMu.Unlock() //nolint:staticcheck // 锁只当栅栏用，空的临界区是有意的
 	for _, id := range inputIDs {
 		if uuid, ok := p.uuids.uuid(id); ok {
 			p.s.emit(map[string]any{"type": "message_read", "messageId": uuid})

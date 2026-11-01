@@ -530,7 +530,9 @@ func MCPLogin(ctx context.Context, cfg *config.Config, s config.MCPServer) error
 func MCPLogout(cfg *config.Config, name string) (bool, error) { return core.MCPLogout(cfg, name) }
 
 // FindMCP 按名字找配置里的 MCP server。
-func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) { return core.FindMCP(cfg, name) }
+func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) {
+	return core.FindMCP(cfg, name)
+}
 
 // MCPList 照 claude mcp list 把各 server 连一遍看状态：和会话一样装配，连完就关。
 func MCPList(ctx context.Context, cfg *config.Config) ([]MCPStatus, error) {
