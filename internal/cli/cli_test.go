@@ -21,7 +21,7 @@ import (
 
 func testConfig(t *testing.T, url, workdir, configDir string) *config.Config {
 	t.Helper()
-	env := map[string]string{"ANTHROPIC_API_KEY": "test", "ANTHROPIC_BASE_URL": url}
+	env := map[string]string{"GLADOS_API_KEY": "test", "GLADOS_BASE_URL": url}
 	cfg, err := config.Load(config.Flags{Workdir: workdir, ConfigDir: configDir}, func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)

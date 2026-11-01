@@ -2,40 +2,50 @@
 
 ## 1. 编译
 
-需要 Go 1.25 或更新的版本。先执行这一行：
+需要 Go 1.25 或更新的版本。在仓库根目录执行：
+
+```bash
+make install        # 编译并安装到 ~/bin；想换位置用 make install PREFIX=/usr/local/bin
+glados --version
+```
+
+只想编译不安装，用 `make build`，产物在 `bin/glados`。`make help` 能列出所有可用的目标。
+
+**如果不用 make、直接用 go 命令**，要先执行一次：
 
 ```bash
 go env -w GOPRIVATE=github.com/estonshi
 ```
 
-**这一步不能省。** GLaDOS 依赖的 potatOS `v0.5.0` 这个版本标签曾经被移动过，而 Go 的公共代理和校验库里缓存的还是旧内容。不设置的话，要么拉到旧代码，要么报 `SECURITY ERROR`。换了机器、上 CI 时也别忘了。
-
-然后编译：
-
-```bash
-cd aperture-glados
-go build -o ~/bin/glados ./cmd/glados
-glados --version
-```
+这一步不能省：GLaDOS 依赖的 potatOS `v0.5.0` 这个版本标签曾经被移动过，而 Go 的公共代理和校验库里缓存的还是旧内容。不设置的话，要么拉到旧代码，要么报 `SECURITY ERROR`。Makefile 已经替你设好了这个变量，但换了机器、在 CI 上直接调用 go 命令时，别忘了它。
 
 ## 2. 配置模型
 
-GLaDOS 支持三种模型接口，用 `--api` 选择，默认是 `anthropic.messages`。Key 和地址都从环境变量读取。
+模型用三个环境变量配置，不管走哪种接口都是这三个：
+
+| 变量 | 作用 |
+|---|---|
+| `GLADOS_API_KEY` | 模型服务的 Key |
+| `GLADOS_BASE_URL` | 服务地址。直连官方服务时可以不设 |
+| `GLADOS_MODEL` | 模型名 |
+
+接口类型用 `--api` 选择，默认是 `anthropic.messages`。
 
 **Anthropic Messages**：Anthropic 官方服务，或者兼容这种接口的网关。
 
 ```bash
-export ANTHROPIC_API_KEY=sk-...
-export ANTHROPIC_BASE_URL=https://your-gateway.example.com   # 可选，地址末尾不带 /v1
-export ANTHROPIC_MODEL=claude-opus-5-5                       # 可选，默认就是它
+export GLADOS_API_KEY=sk-...
+export GLADOS_BASE_URL=https://your-gateway.example.com   # 末尾不带 /v1；不设就连 https://api.anthropic.com
+export GLADOS_MODEL=claude-opus-5-5                       # 可选，默认就是它
+glados
 ```
 
 **OpenAI Chat Completions / Responses**：OpenAI 官方服务，或者兼容这两种接口的网关。
 
 ```bash
-export OPENAI_API_KEY=sk-...
-export OPENAI_BASE_URL=https://api.example.com/v1   # 末尾要带 /v1
-export OPENAI_MODEL=gpt-5.6-sol                      # 必填，没有默认值
+export GLADOS_API_KEY=sk-...
+export GLADOS_BASE_URL=https://api.example.com/v1   # 末尾要带 /v1；不设就连 https://api.openai.com/v1
+export GLADOS_MODEL=gpt-5.6-sol                      # 必填，没有默认值
 glados --api openai.chat          # 或者 --api openai.responses
 ```
 

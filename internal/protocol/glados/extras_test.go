@@ -38,7 +38,7 @@ func TestTitleAndSuggestion(t *testing.T) {
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	env := map[string]string{"ANTHROPIC_API_KEY": "test"}
+	env := map[string]string{"GLADOS_API_KEY": "test"}
 	h := startHost(t, env)
 	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"promptSuggestions": true}})
 	res, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil))
@@ -121,7 +121,7 @@ func TestSuggestionWithoutThinkingOff(t *testing.T) {
 	}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"promptSuggestions": true}})
 	if _, e := h.call("session/open", testOpen(t.TempDir(), t.TempDir(), srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -154,7 +154,7 @@ func TestThinkingOffIgnored(t *testing.T) {
 	}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"promptSuggestions": true}})
 	if _, e := h.call("session/open", testOpen(t.TempDir(), t.TempDir(), srv.URL, nil)); e != nil {
 		t.Fatal(e)

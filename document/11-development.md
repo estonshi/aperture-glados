@@ -5,10 +5,12 @@
 ## 准备环境
 
 ```bash
-go env -w GOPRIVATE=github.com/estonshi   # potatOS v0.5.0 的版本标签移动过，必须直连拉取
-go build ./...
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+make tools    # 安装 golangci-lint v2.14.0
+make build    # 编译到 bin/glados
+make help     # 列出所有目标
 ```
+
+Makefile 里已经设好了 `GOPRIVATE=github.com/estonshi`（potatOS v0.5.0 的版本标签移动过，必须直连拉取）。如果绕过 make 直接用 go 命令，先执行一次 `go env -w GOPRIVATE=github.com/estonshi`。
 
 - **Go 版本**：1.25 或更新。
 - **potatOS 版本**：固定在 `v0.5.0`。上游不会再发新版，就使用这个移动后的标签（commit `f393079`）。
@@ -26,10 +28,11 @@ go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 ## 运行测试
 
 ```bash
-go test ./...                                   # 全量测试，不需要真实模型
-go test -race ./... -count=10                   # 改动了并发相关的代码之后跑一遍
-go test -race ./... -count=20 -cpu 1,8          # 更严格的不稳定测试排查
-golangci-lint run ./... && gofmt -l .           # 应当是 0 个问题、没有任何输出
+make test     # 全量测试，不需要真实模型
+make race     # 带竞态检测跑一遍
+make flaky    # 竞态检测下单核、多核各重复 20 次，改了并发相关的代码后跑
+make lint     # golangci-lint（含分层检查）加 gofmt 检查，应当 0 个问题
+make check    # 提交前跑：lint + race
 ```
 
 **日常测试不需要真实模型：**
@@ -49,7 +52,7 @@ serve 协议的方法和事件要和接入方的类型定义逐字段对齐，�
 `internal/protocol/glados/testdata/gen-schema.sh` 会读取 aperture-desktop 的 `events.ts` 和 `kernel.ts`，生成三份 JSON Schema：事件、`SessionInfo`、`RewindResult`。测试中每一个事件，以及每一次 `session/info` 和 `session/rewind` 的返回值，都会拿去校验。接入方的类型有变化时，重新生成一遍：
 
 ```bash
-sh internal/protocol/glados/testdata/gen-schema.sh /path/to/aperture-desktop
+make schema APP=/path/to/aperture-desktop
 ```
 
 GLaDOS 自己扩展的事件（`side_event`、`notice`、`anomaly`）和字段（`session/info` 里的 `plugins`、`agents`）在 `contract_test.go` 中单独列出，校验时会跳过或剔除。
@@ -65,7 +68,7 @@ GLaDOS 自己扩展的事件（`side_event`、`notice`、`anomaly`）和字段�
 如果你是有意改动了事件序列，就重新生成快照，确认 diff 无误后再提交：
 
 ```bash
-go test ./internal/protocol/glados -run TestGolden -update
+make golden      # 重写快照并列出改动了哪些文件
 git diff internal/protocol/glados/testdata/golden
 ```
 

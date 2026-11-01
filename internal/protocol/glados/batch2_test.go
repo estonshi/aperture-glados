@@ -48,7 +48,7 @@ func TestSessionControls(t *testing.T) {
 	if err := os.WriteFile(a, []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"ANTHROPIC_API_KEY": "test"}
+	env := map[string]string{"GLADOS_API_KEY": "test"}
 	h := startHost(t, env)
 	res, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"permissionMode": "acceptEdits"}))
 	if e != nil {
@@ -201,7 +201,7 @@ func TestSideQuestion(t *testing.T) {
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1, "options": map[string]any{"rawEvents": true}})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -249,7 +249,7 @@ func TestSideQuestionOtherAPI(t *testing.T) {
 	}))
 	defer chat.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -286,7 +286,7 @@ func TestSideQuestionLive(t *testing.T) {
 	}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -353,7 +353,7 @@ func TestAskRuleBeatsModeAllow(t *testing.T) {
 	}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -388,7 +388,7 @@ func TestTextRetract(t *testing.T) {
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 		t.Fatal(e)
@@ -432,7 +432,7 @@ func TestUsageCardNumbers(t *testing.T) {
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	h.call("initialize", map[string]any{"protocolVersion": 1})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"permissionMode": "bypassPermissions"})); e != nil {
 		t.Fatal(e)
@@ -468,7 +468,7 @@ func TestResumeAt(t *testing.T) {
 		model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "one"}, {Text: "two"}, {Text: "three"}}}
 		srv := httptest.NewServer(model)
 		work, confDir := t.TempDir(), t.TempDir()
-		h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+		h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 		h.call("initialize", map[string]any{"protocolVersion": 1})
 		res, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil))
 		if e != nil {
@@ -480,7 +480,7 @@ func TestResumeAt(t *testing.T) {
 		h.call("session/close", map[string]any{})
 		<-h.done
 
-		h = startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+		h = startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 		h.call("initialize", map[string]any{"protocolVersion": 1})
 		if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"resume": map[string]any{"sessionId": sid, "at": at}})); e != nil {
 			t.Fatalf("%v: %v", at, e)

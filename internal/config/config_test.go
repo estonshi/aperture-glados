@@ -8,7 +8,7 @@ import (
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoadPrecedence(t *testing.T) {
-	env := envOf(map[string]string{"ANTHROPIC_MODEL": "env-model", "ANTHROPIC_BASE_URL": "https://env.invalid", "ANTHROPIC_API_KEY": "k"})
+	env := envOf(map[string]string{"GLADOS_MODEL": "env-model", "GLADOS_BASE_URL": "https://env.invalid", "GLADOS_API_KEY": "k"})
 
 	cfg, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, env)
 	if err != nil {
@@ -36,6 +36,19 @@ func TestLoadPrecedence(t *testing.T) {
 	if cfg.Model.Name != DefaultModel {
 		t.Errorf("default model = %s", cfg.Model.Name)
 	}
+
+	// 同一套 GLADOS_ 变量，协议由 --api 定；ANTHROPIC_* / OPENAI_* 不再读。
+	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, env)
+	if err != nil || cfg.Model.Name != "env-model" || cfg.Model.APIKey != "k" || cfg.Model.BaseURL != "https://env.invalid" {
+		t.Errorf("openai.chat should read the same GLADOS_ vars: %+v %v", cfg.Model, err)
+	}
+	old := envOf(map[string]string{"ANTHROPIC_API_KEY": "a", "ANTHROPIC_BASE_URL": "https://a.invalid", "OPENAI_API_KEY": "o", "OPENAI_MODEL": "m"})
+	if cfg, _ := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, old); cfg.Model.APIKey != "" || cfg.Model.BaseURL != "" {
+		t.Errorf("ANTHROPIC_* should be ignored: %+v", cfg.Model)
+	}
+	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, old); err == nil {
+		t.Error("OPENAI_MODEL should be ignored, so openai.chat has no model")
+	}
 }
 
 func TestLoadOneMillionSuffix(t *testing.T) {
@@ -50,7 +63,7 @@ func TestLoadOneMillionSuffix(t *testing.T) {
 
 func TestLoadTiers(t *testing.T) {
 	cfg, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, envOf(map[string]string{
-		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "c1-claude-haiku-5-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]"}))
+		"GLADOS_MODEL_MINI": "c1-claude-haiku-5-5", "GLADOS_MODEL_GRAND": "claude-opus-5-5[1m]", "ANTHROPIC_DEFAULT_SONNET_MODEL": "ignored"}))
 	if err != nil {
 		t.Fatal(err)
 	}

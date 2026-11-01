@@ -12,13 +12,13 @@
 
 同一个网关上，不同的模型可能要走不同的接口，以网关说明为准。
 
-**地址最容易填错**：`ANTHROPIC_BASE_URL` 末尾不带 `/v1`，`OPENAI_BASE_URL` 末尾要带 `/v1`。
+**地址最容易填错**：`GLADOS_BASE_URL` 在 Anthropic 接口下末尾不带 `/v1`，在 OpenAI 接口下末尾要带 `/v1`。
 
 **配上模型分档，让小模型干杂活：**
 
 ```bash
-export ANTHROPIC_DEFAULT_HAIKU_MODEL=your-small-model   # mini：找文件、读代码
-export ANTHROPIC_DEFAULT_OPUS_MODEL=your-large-model    # grand：啃硬骨头
+export GLADOS_MODEL_MINI=your-small-model    # mini：找文件、读代码
+export GLADOS_MODEL_GRAND=your-large-model   # grand：啃硬骨头
 ```
 
 主对话用强一些的模型。配好分档之后，GLaDOS 派子 agent 时会按活的难易挑档位，找文件、读代码这类活自然会落到 mini 上。你也可以直接点名：「用 mini 档的 Explore 帮我找……」。
@@ -146,7 +146,7 @@ jq -e '.is_error == false' result.json
 | 现象 | 排查方向 |
 |---|---|
 | 拉依赖时报 `SECURITY ERROR`，或者编出来的程序行为不对 | 没有设置 `GOPRIVATE=github.com/estonshi` |
-| 报 `no model set for api openai.chat` | OpenAI 接口没有默认模型，设置 `OPENAI_MODEL` 或使用 `--model` |
+| 报 `no model set for api openai.chat` | OpenAI 接口没有默认模型，设置 `GLADOS_MODEL` 或使用 `--model` |
 | 模型说自己没法执行命令 | 没有加 `--enable-bash` |
 | 项目里的放行规则不生效 | 项目还没信任（无头模式和 serve 不会弹出信任确认），或者被拦截、「要问」规则压住了 |
 | MCP 工具没有出现 | 用 `glados mcp list` 查看状态：`needs-auth` 需要登录，`failed` 看 stderr 里的原因，`sse` 类型暂不支持 |

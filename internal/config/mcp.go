@@ -89,7 +89,7 @@ var mcpNameBad = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 func SanitizeMCPName(name string) string { return mcpNameBad.ReplaceAllString(name, "_") }
 
 // credentialVars 照 CC：远程 server 的 url 和 headers 里引用这些变量一律当空，项目文件拿不到模型的凭据。
-var credentialVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"}
+var credentialVars = []string{"GLADOS_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"}
 
 var varRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
 

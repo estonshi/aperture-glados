@@ -58,7 +58,7 @@ func TestGolden(t *testing.T) {
 			defer srv.Close()
 			work, confDir := t.TempDir(), t.TempDir()
 			writeTestFile(t, filepath.Join(work, "a.txt"), "hello\n")
-			h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+			h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 			h.call("initialize", map[string]any{"protocolVersion": 1})
 			if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
 				t.Fatal(e)

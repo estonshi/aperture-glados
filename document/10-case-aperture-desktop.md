@@ -44,8 +44,8 @@ aperture-desktop 是一个 Electron 桌面应用，在同一个界面里接入�
 
 ### 2. 凭据和环境
 
-- **Key 按接口放进对应的环境变量**：`anthropic.messages` 放 `ANTHROPIC_API_KEY`，两种 OpenAI 接口放 `OPENAI_API_KEY`。绝不出现在命令行参数里。
-- **启动前清理环境变量**：清掉父进程里的模型相关变量（`ANTHROPIC_*`、`OPENAI_*`、`CLAUDE_*`），但保留项目环境脚本 `CLAUDE_ENV_FILE`，免得和 `session/open` 里传入的配置冲突。
+- **Key 放进环境变量 `GLADOS_API_KEY`**，不分接口；接口类型由 `session/open` 的 `provider.api` 指定。Key 绝不出现在命令行参数里。
+- **启动前清理环境变量**：清掉父进程里的 `GLADOS_*`、`ANTHROPIC_*`、`OPENAI_*`、`CLAUDE_*` 变量，但保留项目环境脚本 `CLAUDE_ENV_FILE`，免得和 `session/open` 里传入的配置冲突。
 - **始终加上 `--claude-code-policy`**：公司给 Claude Code 下发的策略，GLaDOS 一样要遵守；顺带还能复用用户已经攒下的技能和 MCP 服务。
 
 ### 3. 接口类型交给用户选

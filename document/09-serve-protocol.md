@@ -5,12 +5,12 @@
 ## 启动
 
 ```bash
-ANTHROPIC_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/glados
+GLADOS_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/glados
 ```
 
 - **一个进程对应一个会话。** 需要几个会话就启动几个进程，彼此独立，一个出问题不会连累别的。
-- **Key 通过环境变量传入**：`anthropic.messages` 用 `ANTHROPIC_API_KEY`，两种 OpenAI 接口用 `OPENAI_API_KEY`。不要放在命令行参数里，否则本机其他用户用 `ps` 就能看到。
-- **启动前清理环境变量。** 把从父进程继承来的模型相关变量（`ANTHROPIC_*`、`OPENAI_*`）清掉，否则 GLaDOS 会把它们当成配置读进去，和你在 `session/open` 里传的打架。
+- **Key 通过环境变量 `GLADOS_API_KEY` 传入**，不分接口。不要放在命令行参数里，否则本机其他用户用 `ps` 就能看到。
+- **启动前清理环境变量。** 把从父进程继承来的 `GLADOS_*` 变量清掉，否则 GLaDOS 会把它们当成配置读进去，和你在 `session/open` 里传的打架。
 - **stdout 只用来传协议消息**，每行一条 JSON-RPC 消息；日志和警告都写在 stderr。建议把 stderr 的最后几十行留着，进程意外退出时，可以拿来给用户报错。
 - 需要同时遵守公司下发给 Claude Code 的策略时，加上 `--claude-code-policy`，见[兼容 Claude Code 的配置](05-configuration.md#兼容-claude-code-的配置)。
 
@@ -42,7 +42,7 @@ ANTHROPIC_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/
 |---|---|
 | `cwd`、`extraDirs`、`configDir` | 工作目录、额外可用的目录、配置目录 |
 | `provider` | 模型设置：`api`（三选一；不传时用 `--api` 的值，都没有就是 `anthropic.messages`）、`baseUrl`、`model`（加 `[1m]` 使用 1M 窗口）、`effort`、`contextWindow` |
-| `aliasModels` | 模型分档，键是 `haiku` / `sonnet` / `opus` / `fable`，作用和 `ANTHROPIC_DEFAULT_*_MODEL` 环境变量相同 |
+| `aliasModels` | 模型分档，键是 `haiku` / `sonnet` / `opus` / `fable`，作用和 `GLADOS_MODEL_MINI` 等分档环境变量相同（`haiku` 对应 mini，`sonnet` 对应 standard，`opus` 对应 grand，`fable` 对应 titan） |
 | `permissionMode`、`allowRules` | 权限模式，以及额外的放行规则 |
 | `systemPrompt` | 替换提示词里的「身份」部分（默认是「GLaDOS，在用户仓库里工作的编码 agent」），其余提示词保持不变 |
 | `mcpServers`、`pluginPaths`、`subagents` | 宿主自带的 MCP 服务、插件目录和子 agent，叠加在配置文件之上 |

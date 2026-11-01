@@ -134,7 +134,7 @@ func TestSendApproveToolDone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "a.txt"), []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 
 	res, e := h.call("initialize", map[string]any{"protocolVersion": 1, "client": map[string]any{"name": "test"}})
 	if e != nil || res["protocolVersion"] != 1.0 || res["spec"] != potat.SpecVersion() || res["spec"] == "" {
@@ -211,7 +211,7 @@ func TestSendApproveToolDone(t *testing.T) {
 		key  string
 		same bool
 	}{{"resume", true}, {"fork", false}} {
-		h2 := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+		h2 := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 		res, e := h2.call("session/open", map[string]any{"cwd": work, "configDir": confDir, "provider": map[string]any{"baseUrl": srv.URL, "model": "claude-opus-5-5"}, c.key: map[string]any{"sessionId": sid}})
 		if e != nil || (res["sessionId"] == sid) != c.same {
 			t.Errorf("%s: %v %v", c.key, res, e)

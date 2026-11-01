@@ -21,7 +21,7 @@ func TestAppMCPServers(t *testing.T) {
 	mcpSrv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, nil))
 	defer mcpSrv.Close()
 	work, confDir := t.TempDir(), t.TempDir()
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	servers := []map[string]any{{"transport": "http", "name": "tools", "url": mcpSrv.URL}, {"transport": "sse", "name": "old", "url": "https://x.invalid/sse"}}
 	if _, e := h.call("session/open", testOpen(work, confDir, "http://127.0.0.1:1", map[string]any{"mcpServers": servers, "promptSuggestions": false})); e != nil {
 		t.Fatal(e)

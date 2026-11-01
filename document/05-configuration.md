@@ -61,13 +61,14 @@ GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；
 
 | 变量 | 作用 |
 |---|---|
-| `ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` | `anthropic.messages` 接口的 Key、地址（末尾不带 `/v1`）和模型（默认 `claude-opus-5-5`） |
-| `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` | `openai.chat` / `openai.responses` 接口的 Key、地址（末尾带 `/v1`）和模型（必填） |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | 模型分档，见下文 |
+| `GLADOS_API_KEY` | 模型服务的 Key |
+| `GLADOS_BASE_URL` | 服务地址。Anthropic 接口末尾不带 `/v1`，OpenAI 接口末尾带 `/v1`；不设就连官方服务 |
+| `GLADOS_MODEL` | 模型名。Anthropic 接口默认 `claude-opus-5-5`，OpenAI 接口必填 |
+| `GLADOS_MODEL_MINI` / `_STANDARD` / `_GRAND` / `_TITAN` | 模型分档，见下文 |
 | `GLADOS_CONFIG_DIR` | 配置目录 |
 | `CLAUDE_CONFIG_DIR` | 兼容模式下 Claude Code 配置的位置（默认 `~/.claude`） |
 
-命令行参数会覆盖同名的环境变量。
+接口类型不由环境变量决定，用 `--api` 选择，默认 `anthropic.messages`。命令行的 `--model`、`--base-url` 会覆盖对应的环境变量。
 
 ## 项目说明文件
 
@@ -82,14 +83,14 @@ GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；
 
 你可以给子任务准备大小不同的模型：小模型便宜、快，适合找文件、读代码这类杂活；大模型留给真正的难题。
 
-配置时借用四个常见的模型别名作为配置项，模型看到的则是 GLaDOS 自己的档位名：
-
-| 环境变量 | 模型看到的档位 | 适合做什么 |
+| 环境变量 | 档位 | 适合做什么 |
 |---|---|---|
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | mini | 快速、便宜，找文件、读文件这类简单活 |
-| `ANTHROPIC_DEFAULT_SONNET_MODEL` | standard | 日常工作 |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL` | grand | 难题和需要长链推理的任务 |
-| `ANTHROPIC_DEFAULT_FABLE_MODEL` | titan | 最强也最贵，只用在最难的问题上 |
+| `GLADOS_MODEL_MINI` | mini | 快速、便宜，找文件、读文件这类简单活 |
+| `GLADOS_MODEL_STANDARD` | standard | 日常工作 |
+| `GLADOS_MODEL_GRAND` | grand | 难题和需要长链推理的任务 |
+| `GLADOS_MODEL_TITAN` | titan | 最强也最贵，只用在最难的问题上 |
+
+分档的模型和主模型走同一个服务、同一种接口。
 
 - 只有配置了的档位才会出现在子 agent 的模型选项里，另外总有一个 `inherit`，表示和主对话用同一个模型。
 - 自定义子 agent 文件里的 `model` 字段也写这几个档位名。

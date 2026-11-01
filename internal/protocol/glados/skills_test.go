@@ -23,7 +23,7 @@ func TestSkillCommand(t *testing.T) {
 	if err := os.WriteFile(skill, []byte("---\ndescription: Tidy things up.\n---\nTidy $ARGUMENTS"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"promptSuggestions": false})); e != nil {
 		t.Fatal(e)
 	}
@@ -67,7 +67,7 @@ func TestPluginsAndAgentsInInfo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
 	if _, e := h.call("session/open", testOpen(work, confDir, "http://127.0.0.1:1", map[string]any{"promptSuggestions": false, "pluginPaths": []string{plug},
 		"subagents": []any{map[string]any{"name": "fixer", "description": "Fixes.", "prompt": "FIX", "enabled": true}}})); e != nil {
 		t.Fatal(e)

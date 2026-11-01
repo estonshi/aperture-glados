@@ -15,12 +15,13 @@ GLaDOS 是一个用 Go 写成的编码 agent。把它放进你的项目目录，
 ## 五分钟上手
 
 ```bash
-# 编译（需要 Go 1.25+；第一行必不可少，原因见快速开始）
-go env -w GOPRIVATE=github.com/estonshi
-go build -o ~/bin/glados ./cmd/glados
+# 编译并安装到 ~/bin（需要 Go 1.25+）
+make install
 
 # 配好模型
-export ANTHROPIC_API_KEY=sk-...
+export GLADOS_API_KEY=sk-...
+export GLADOS_BASE_URL=https://your-gateway.example.com   # 走网关时填；直连官方服务可以不设
+export GLADOS_MODEL=claude-opus-5-5                       # Anthropic 接口可省略，默认就是它
 
 # 进入项目，开始对话
 cd ~/code/my-project
@@ -35,7 +36,7 @@ glados --enable-bash --permission-mode acceptEdits   # 允许它跑命令，改�
 glados --continue                                    # 接着这个目录里上一次的对话
 ```
 
-想用 OpenAI 接口的话，设好 `OPENAI_API_KEY`、`OPENAI_BASE_URL`（记得带 `/v1`）和 `OPENAI_MODEL`，再加上 `--api openai.chat` 或 `--api openai.responses` 即可。更多细节见 [快速开始](document/04-getting-started.md)。
+模型接口默认是 Anthropic Messages。要用 OpenAI 接口，变量还是这三个，加上 `--api openai.chat` 或 `--api openai.responses` 就行；注意这时 `GLADOS_BASE_URL` 末尾要带 `/v1`，而且必须设 `GLADOS_MODEL`。更多细节见 [快速开始](document/04-getting-started.md)。
 
 ## 它能做什么
 

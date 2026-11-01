@@ -56,8 +56,10 @@ type ModelConfig struct {
 	Tiers         map[string]string // Agent 工具 model 参数的档名 → 模型名；只列配置了的档
 }
 
-// Tiers 是 Claude Code 的四个档名，按 ANTHROPIC_DEFAULT_<档>_MODEL 配置，App 也是这么传的（dev-docs/15-aperture-desktop.md §15.4）。
+// Tiers 是内部的四个档名，App 的 aliasModels 按它传；环境变量用模型看到的档名 GLADOS_MODEL_<档>，见 tierEnv。
 var Tiers = []string{"haiku", "sonnet", "opus", "fable"}
+
+var tierEnv = map[string]string{"haiku": "GLADOS_MODEL_MINI", "sonnet": "GLADOS_MODEL_STANDARD", "opus": "GLADOS_MODEL_GRAND", "fable": "GLADOS_MODEL_TITAN"}
 
 // SessionsDir 不叫 sessions：App 把配置目录当 Claude Code 的配置目录用，Claude Code 自己会用 sessions/。
 func (c *Config) SessionsDir() string { return filepath.Join(c.ConfigDir, "store") }
@@ -154,15 +156,14 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		cfg.MCPDynamic = append(cfg.MCPDynamic, list...)
 	}
 
+	// 模型只认 GLADOS_ 这一套变量，协议由 --api 定，不看 ANTHROPIC_* / OPENAI_*（2026-11-01 定）。
+	cfg.Model.Name = first(f.Model, getenv("GLADOS_MODEL"))
+	cfg.Model.BaseURL = first(f.BaseURL, getenv("GLADOS_BASE_URL"))
+	cfg.Model.APIKey = getenv("GLADOS_API_KEY")
 	switch cfg.Model.API {
 	case APIAnthropic:
-		cfg.Model.Name = first(f.Model, getenv("ANTHROPIC_MODEL"), DefaultModel)
-		cfg.Model.BaseURL = first(f.BaseURL, getenv("ANTHROPIC_BASE_URL"))
-		cfg.Model.APIKey = getenv("ANTHROPIC_API_KEY")
+		cfg.Model.Name = first(cfg.Model.Name, DefaultModel)
 	case APIOpenAIChat, APIOpenAIResponses:
-		cfg.Model.Name = first(f.Model, getenv("OPENAI_MODEL"))
-		cfg.Model.BaseURL = first(f.BaseURL, getenv("OPENAI_BASE_URL"))
-		cfg.Model.APIKey = getenv("OPENAI_API_KEY")
 	default:
 		return nil, fmt.Errorf("unknown api %q (want %s, %s or %s)", cfg.Model.API, APIAnthropic, APIOpenAIChat, APIOpenAIResponses)
 	}
@@ -173,7 +174,7 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		cfg.Model.Name, cfg.Model.ContextWindow = name, 1_000_000
 	}
 	for _, tier := range Tiers {
-		if m := getenv("ANTHROPIC_DEFAULT_" + strings.ToUpper(tier) + "_MODEL"); m != "" {
+		if m := getenv(tierEnv[tier]); m != "" {
 			if cfg.Model.Tiers == nil {
 				cfg.Model.Tiers = map[string]string{}
 			}
