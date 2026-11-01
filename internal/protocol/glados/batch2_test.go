@@ -336,3 +336,48 @@ func writeTestFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// 项目 settings 里的 ask 规则照 CC 先于模式自带的放行：读 .env 要审批、拒掉后模型拿到拒绝，读别的文件不问。
+func TestAskRuleBeatsModeAllow(t *testing.T) {
+	work, confDir := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(work, ".env"), "TOKEN=x\n")
+	writeTestFile(t, filepath.Join(work, "a.txt"), "hello\n")
+	if err := os.MkdirAll(filepath.Join(work, ".glados"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(work, ".glados", "settings.json"), `{"permissions":{"ask":["Read(./.env)"]}}`)
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{
+		{Tool: "Read", In: `{"file_path":".env"}`},
+		{Tool: "Read", In: `{"file_path":"a.txt"}`},
+		{Text: "done"},
+	}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := h.call("session/send", map[string]any{"messageId": "u1", "text": "read them"}); e != nil {
+		t.Fatal(e)
+	}
+	env := h.waitEvent("tool_call")
+	perm := h.waitEvent("permission_request")
+	if perm["toolCallId"] != env["id"] || perm["toolName"] != "Read" {
+		t.Fatalf("permission_request %v for card %v", perm, env)
+	}
+	if _, e := h.call("session/respondPermission", map[string]any{"requestId": perm["requestId"], "outcome": map[string]any{"outcome": "selected", "optionId": "reject_once"}}); e != nil {
+		t.Fatal(e)
+	}
+	h.waitEvent("done")
+	for _, ev := range h.events {
+		if ev["type"] == "permission_request" && ev["requestId"] != perm["requestId"] {
+			t.Errorf("reading a.txt should not ask: %v", ev)
+		}
+	}
+	if req := model.LastRequest(); !strings.Contains(req, "The user denied this call.") || strings.Contains(req, "TOKEN=x") {
+		t.Errorf("the model should get the denial and not the file: %s", req)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}

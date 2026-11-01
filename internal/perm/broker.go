@@ -111,7 +111,7 @@ func (b *Broker) takeHookAllow(req kernel.ApprovalRequest) bool {
 	_, ok := b.hookAllowed[key]
 	delete(b.hookAllowed, key)
 	b.mu.Unlock()
-	return ok && !slices.ContainsFunc(req.Rules, func(r kernel.MatchedRule) bool { return r.Action == kernel.RuleAsk && r.Scope == "agent" })
+	return ok && !askRuled(req)
 }
 
 // Approve 是 kernel.WithApprover 的实现：Ask、超时、ctx 谁先到听谁的，ctx 一取消立刻拒绝，内核只给 1 秒宽限（§6.5）。
@@ -121,12 +121,12 @@ func (b *Broker) Approve(ctx context.Context, req kernel.ApprovalRequest) (dec k
 			dec, err = deny("The approval failed."), nil
 		}
 	}()
-	if b.takeHookAllow(req) || b.allowed(req.Call) {
+	if b.takeHookAllow(req) || !askRuled(req) && b.allowed(req.Call) {
 		return kernel.ApprovalDecision{Verdict: kernel.VerdictApprove}, nil
 	}
 	if req.Session != nil && req.Session.Info().SideChat != "" {
 		// 旁路只有只读工具、没人可问：模式带来的那一问直接放行，配置写明的 ask 和 hook 要问人的照 App 那边的 dontAsk 拒掉（2026-11-01 定）
-		if len(req.HookReasons) > 0 || slices.ContainsFunc(req.Rules, func(r kernel.MatchedRule) bool { return r.Action == kernel.RuleAsk && r.Scope == "agent" }) {
+		if len(req.HookReasons) > 0 || askRuled(req) {
 			return deny("This is a side chat, where calls that need approval are not allowed. Use another way, or tell the user to ask in the main session."), nil
 		}
 		return kernel.ApprovalDecision{Verdict: kernel.VerdictApprove}, nil
@@ -228,7 +228,7 @@ func (b *Broker) addAllow(sess *kernel.Session, rules []string) error {
 	return nil
 }
 
-// Verdict 照内核的判法算一次调用不问人会怎样：deny 先、再 allow、再 ask，都没命中是放行；给不能问人的地方用，比如 skill 正文里的 !`命令`。
+// Verdict 照内核的判法算一次调用不问人会怎样：deny 先、再 allow、再 ask，都没命中是放行，agent 级的 ask 照 CC 先于 allow；给不能问人的地方用，比如 skill 正文里的 !`命令`。
 // agent 是 agent 级规则，extra 是会话里另加的；模式规则和「始终允许」按根会话取。
 func (b *Broker) Verdict(rootID string, agent, extra []kernel.ApprovalRule, call kernel.ToolCallView) kernel.RuleAction {
 	rules := slices.Concat(agent, extra)
@@ -252,7 +252,7 @@ func (b *Broker) Verdict(rootID string, agent, extra []kernel.ApprovalRule, call
 			ask = true
 		}
 	}
-	if ask && !allow {
+	if ask && (!allow || askHit(agent, call)) {
 		return kernel.RuleAsk
 	}
 	return kernel.RuleAllow

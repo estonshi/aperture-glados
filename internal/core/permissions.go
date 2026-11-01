@@ -126,6 +126,7 @@ func newPermissions(cfg *config.Config, pluginHooks []perm.HookSource) (*permiss
 	if len(rules) > 0 {
 		opts = append(opts, kernel.WithApprovalRules(rules...))
 	}
+	opts = append(opts, perm.AskRules(rules)...)
 	// 「以后都允许」默认照 Claude Code 写进项目本地的 settings，App 用 OnForever 换成存进它自己的 allowRules。
 	local := cfg.LocalSettingsPath()
 	broker.OnForever = func(_ string, rules []string) {
