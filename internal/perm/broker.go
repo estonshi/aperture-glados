@@ -124,6 +124,13 @@ func (b *Broker) Approve(ctx context.Context, req kernel.ApprovalRequest) (dec k
 	if b.takeHookAllow(req) || b.allowed(req.Call) {
 		return kernel.ApprovalDecision{Verdict: kernel.VerdictApprove}, nil
 	}
+	if req.Session != nil && req.Session.Info().SideChat != "" {
+		// 旁路只有只读工具、没人可问：模式带来的那一问直接放行，配置写明的 ask 和 hook 要问人的照 App 那边的 dontAsk 拒掉（2026-11-01 定）
+		if len(req.HookReasons) > 0 || slices.ContainsFunc(req.Rules, func(r kernel.MatchedRule) bool { return r.Action == kernel.RuleAsk && r.Scope == "agent" }) {
+			return deny("This is a side chat, where calls that need approval are not allowed. Use another way, or tell the user to ask in the main session."), nil
+		}
+		return kernel.ApprovalDecision{Verdict: kernel.VerdictApprove}, nil
+	}
 	if b.Ask == nil {
 		return deny("No one is available to approve this call."), nil
 	}

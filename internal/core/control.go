@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/estonshi/aperture-potatos/event"
 	"github.com/estonshi/aperture-potatos/kernel"
 
 	"github.com/estonshi/aperture-glados/internal/config"
@@ -41,7 +43,8 @@ type SideAsk struct {
 	Effort   string
 	BaseURL  string
 	APIKey   string
-	API      string // 别家档的协议，空就跟主会话一样
+	API      string            // 别家档的协议，空就跟主会话一样
+	OnEvent  func(event.Event) // 不空时交出旁路自己的事件，App 小窗要边跑边画工具卡
 }
 
 const sideChat = "btw"
@@ -82,6 +85,29 @@ func (a *Agent) SideQuestion(ctx context.Context, sess *kernel.Session, q SideAs
 		if err := side.SwitchModel(ctx, ref); err != nil {
 			return "", err
 		}
+	}
+	if q.OnEvent != nil {
+		ended := make(chan struct{}, 1)
+		sub, err := side.SubscribeFunc(func(_ context.Context, ev event.Event) error {
+			q.OnEvent(ev)
+			if ev.Type == event.TypeTurnCompleted {
+				select {
+				case ended <- struct{}{}:
+				default:
+				}
+			}
+			return nil
+		}, kernel.WithMaxDepth(0))
+		if err != nil {
+			return "", err
+		}
+		defer func() {
+			select { // 订阅在另一个 goroutine 里交事件，等它交完这一轮再退订，最后几张工具卡才不会丢
+			case <-ended:
+			case <-time.After(time.Second):
+			}
+			sub.Unsubscribe()
+		}()
 	}
 	rcpt, err := side.Send(kernel.Text(sideChatNote + q.Question))
 	if err != nil {

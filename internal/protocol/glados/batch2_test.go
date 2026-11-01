@@ -266,3 +266,73 @@ func TestSideQuestionOtherAPI(t *testing.T) {
 	h.call("session/close", map[string]any{})
 	<-h.done
 }
+
+// 小窗来的旁路带 live：工具卡带着编号推出来、不进主会话；模式带来的审批直接放行，配置写明的 ask 不问人直接拒；不带 live 不推。
+func TestSideQuestionLive(t *testing.T) {
+	work, confDir := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(work, "a.txt"), "hello\n")
+	writeTestFile(t, filepath.Join(confDir, "settings.json"), `{"permissions":{"ask":["WebFetch(domain:example.invalid)"]}}`)
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "side page") }))
+	defer page.Close()
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{
+		{Text: "main answer"},
+		{Tool: "Read", In: `{"file_path":"a.txt"}`},
+		{Tool: "WebFetch", In: fmt.Sprintf(`{"url":%q,"prompt":"p"}`, page.URL)},
+		{Text: "the page says side page"},
+		{Tool: "WebFetch", In: `{"url":"https://example.invalid/x","prompt":"p"}`},
+		{Text: "side answer"},
+		{Tool: "Read", In: `{"file_path":"a.txt"}`},
+		{Text: "quiet answer"},
+	}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	h := startHost(t, map[string]string{"ANTHROPIC_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "first question")
+	before := len(h.events)
+	res, e := h.call("session/sideQuestion", map[string]any{"question": "look", "live": "r1"})
+	if e != nil || res["ok"] != true || res["text"] != "side answer" {
+		t.Fatalf("sideQuestion %v %v", res, e)
+	}
+	var got []string
+	for _, ev := range h.events[before:] {
+		switch ev["type"] {
+		case "side_event":
+			in := ev["event"].(map[string]any)
+			if ev["rid"] != "r1" {
+				t.Errorf("rid %v", ev["rid"])
+			}
+			name, _ := in["name"].(string) // tool_result 没有 name
+			got = append(got, name+":"+in["status"].(string))
+		case "tool_call", "tool_result", "permission_request":
+			t.Errorf("the side chat leaked into the main session: %v", ev)
+		}
+	}
+	if strings.Join(got, ",") != "Read:in_progress,:completed,WebFetch:in_progress,:completed,WebFetch:in_progress,:failed" {
+		t.Errorf("side events %v", got)
+	}
+	if !strings.Contains(model.LastRequest(), "This is a side chat, where calls that need approval are not allowed") {
+		t.Errorf("the denied fetch should tell the model why: %s", model.LastRequest())
+	}
+	before = len(h.events)
+	if res, e := h.call("session/sideQuestion", map[string]any{"question": "again", "history": []any{map[string]any{"question": "look", "response": "side answer"}}}); e != nil || res["text"] != "quiet answer" {
+		t.Fatalf("sideQuestion without live %v %v", res, e)
+	}
+	for _, ev := range h.events[before:] {
+		if ev["type"] == "side_event" {
+			t.Errorf("no live, but a side event came: %v", ev)
+		}
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

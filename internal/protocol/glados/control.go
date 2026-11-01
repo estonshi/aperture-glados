@@ -225,6 +225,7 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 	var p struct {
 		Question string            `json:"question"`
 		History  []json.RawMessage `json:"history"`
+		Live     string            `json:"live"` // App 给这一问的编号，给了就把旁路的工具卡带着它推过去
 		Pick     *struct {
 			Model    string `json:"model"`
 			Effort   string `json:"effort"`
@@ -252,6 +253,24 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 	}
 	s.sideCancel = cancel
 	s.mu.Unlock()
+	if p.Live != "" {
+		ask.OnEvent = func(ev potat.Event) {
+			var out map[string]any
+			switch d := ev.Data.(type) {
+			case *potat.ToolCallCompleted:
+				out = toolCallEvent(d)
+			case *potat.ToolCompleted:
+				out = toolResultEvent(d)
+			case *potat.ApprovalResolved: // 旁路要审批的调用不问直接拒，不会有 tool.completed，靠这个把卡片收成失败
+				if d.Verdict != "approve" {
+					out = map[string]any{"type": "tool_result", "id": d.CallID, "status": "failed", "content": d.Reason, "isError": true}
+				}
+			}
+			if out != nil && sctx.Err() == nil { // 停了以后不再推，免得挂到下一问上
+				s.emit(map[string]any{"type": "side_event", "rid": p.Live, "event": out})
+			}
+		}
+	}
 	return &stdio.Async{Fn: func() (any, error) {
 		defer cancel()
 		text, err := s.ag.SideQuestion(sctx, sess, ask)

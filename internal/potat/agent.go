@@ -406,11 +406,16 @@ type SideAsk struct {
 	BaseURL  string
 	APIKey   string
 	API      string
+	OnEvent  func(Event) // 不空时交出旁路自己的事件
 }
 
 // SideQuestion 带着主会话的上下文问一句，回答不进主对话。
 func (a *Agent) SideQuestion(ctx context.Context, sess *Session, q SideAsk) (string, error) {
-	return a.ag.SideQuestion(ctx, sess.s, core.SideAsk(q))
+	ask := core.SideAsk{Question: q.Question, Fresh: q.Fresh, Model: q.Model, Effort: q.Effort, BaseURL: q.BaseURL, APIKey: q.APIKey, API: q.API}
+	if q.OnEvent != nil {
+		ask.OnEvent = func(ev event.Event) { q.OnEvent(fromEvent(ev)) }
+	}
+	return a.ag.SideQuestion(ctx, sess.s, ask)
 }
 
 // ContextReport 是当前上下文的占用和按来源的拆分。

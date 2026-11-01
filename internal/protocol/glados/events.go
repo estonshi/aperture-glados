@@ -188,11 +188,7 @@ func (p *pump) toolCall(d *potat.ToolCallCompleted, parent string) {
 		}
 		return
 	}
-	var input any = json.RawMessage(d.Input)
-	if len(d.Input) == 0 {
-		input = map[string]any{}
-	}
-	ev := map[string]any{"type": "tool_call", "id": d.CallID, "name": d.Name, "kind": toolKind(d.Name), "title": toolTitle(d.Name, d.Input), "input": input, "status": "in_progress"}
+	ev := toolCallEvent(d)
 	if parent != "" {
 		ev["parent"] = parent
 	}
@@ -204,12 +200,25 @@ func (p *pump) toolResult(d *potat.ToolCompleted) {
 		delete(p.plans, d.CallID)
 		return
 	}
+	p.s.emit(toolResultEvent(d))
+}
+
+// toolCallEvent、toolResultEvent 主会话和旁路小窗共用，两边的工具卡才长得一样。
+func toolCallEvent(d *potat.ToolCallCompleted) map[string]any {
+	var input any = json.RawMessage(d.Input)
+	if len(d.Input) == 0 {
+		input = map[string]any{}
+	}
+	return map[string]any{"type": "tool_call", "id": d.CallID, "name": d.Name, "kind": toolKind(d.Name), "title": toolTitle(d.Name, d.Input), "input": input, "status": "in_progress"}
+}
+
+func toolResultEvent(d *potat.ToolCompleted) map[string]any {
 	failed := d.IsError || d.Outcome != "success" && d.Outcome != "synthetic"
 	ev := map[string]any{"type": "tool_result", "id": d.CallID, "status": "completed", "content": blocksText(d.Content)}
 	if failed {
 		ev["status"], ev["isError"] = "failed", true
 	}
-	p.s.emit(ev)
+	return ev
 }
 
 // called 标记 tool_call 已经发出；waitCall 让审批等它，App 要先有工具卡才能把审批挂上去。

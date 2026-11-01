@@ -20,6 +20,9 @@ var gladosOnly = map[string]bool{"anomaly": true, "notice": true}
 // checkEvent 用 App 类型生成的 schema 校验一个事件；App 改了类型，这里先炸（testdata/gen-schema.sh 重新生成）。
 func checkEvent(t *testing.T, ev map[string]any) {
 	t.Helper()
+	if ev["type"] == "side_event" {
+		ev, _ = ev["event"].(map[string]any) // 外面那层是 glados 扩展，里面的工具卡要合 App 的类型
+	}
 	if gladosOnly[ev["type"].(string)] {
 		return
 	}
