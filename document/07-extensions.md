@@ -87,17 +87,37 @@ glados agents remove reviewer                        # 内置的、插件带的�
 - **名字带上插件前缀**：`/插件:命令`、`插件:技能`、`插件:agent`；插件带的 MCP 工具叫 `mcp__plugin_<插件>_<服务>__<工具>`。
 - **可用的变量**：hooks、MCP 配置和正文里可以用 `${CLAUDE_PLUGIN_ROOT}`、`${CLAUDE_PLUGIN_DATA}`、`${CLAUDE_PROJECT_DIR}`，会自动展开。
 - **暂不支持**：`userConfig`、`.mcpb` 包、`lspServers`、`outputStyles`、`monitors`、`themes`、`workflows`、`dependencies`，以及插件自带的 `settings.json`。
-- **GLaDOS 只负责加载，不负责安装**。安装由宿主应用来做，比如 aperture-desktop 的插件市场；你也可以手动放进 `plugins/` 目录。
+**插件市场。** 插件从市场里装。GLaDOS 默认一个市场都没有，要先加，有两种：
 
-**查看和开关插件：**
+- **市场仓库**：一个放了 `.claude-plugin/marketplace.json` 的 git 仓库（或本地目录），里面列着插件和各自的来源。比如 `anthropics/claude-plugins-official`。拉取用本机的 `git`，私有仓库的凭据由你自己的 git 配置提供。
+- **Anthropic 在线插件目录**（`anthropic-plugin-directory`）：三千多个插件，带审核级别（anthropic / partner / community），每个插件都锁定到审核过的那个提交。数据从 `api.anthropic.com` 拉取后缓存在本地，更新时再拉。
 
 ```bash
-glados plugin list                       # 装了哪些插件、版本、安装范围，以及在当前项目里开没开（--json 输出 JSON）
-glados plugin disable my-plugin@market   # 关掉，写进插件安装范围对应的 settings.json
-glados plugin enable my-plugin@market -s local   # 只在这个项目里为自己打开
+glados plugin marketplace add anthropics/claude-plugins-official   # 也可以是 git 地址（可加 #分支）或本地目录
+glados plugin marketplace add anthropic-plugin-directory
+glados plugin marketplace list                       # --json 输出 JSON
+glados plugin marketplace update [<市场>]             # 不写名字就全部更新
+glados plugin marketplace remove <市场>               # 从这个市场装的插件会一起卸载；本地目录只去掉登记，不删目录
 ```
 
-`-s` 可以是 `user`（配置目录的 `settings.json`）、`project`（`.glados/settings.json`）或 `local`（`.glados/settings.local.json`）。插件的安装和市场管理还没有命令。
+**安装和管理插件：**
+
+```bash
+glados plugin list --available                       # 各市场里能装的插件（--json 时同时给出已安装的）
+glados plugin install frontend-design@claude-plugins-official   # 只有一个市场有这个名字时，可以不写 @市场
+glados plugin install my-plugin -s project           # 装给这个项目，开关写进 .glados/settings.json
+glados plugin update my-plugin@market                # 先更新市场，再装最新版
+glados plugin uninstall my-plugin@market             # 同时装在多个范围时用 -s 指明；--keep-data 保留插件数据
+glados plugin list                                   # 装了哪些插件、版本、安装范围，以及在当前项目里开没开
+glados plugin disable my-plugin@market               # 关掉，写进插件安装范围对应的 settings.json
+glados plugin enable my-plugin@market -s local       # 只在这个项目里为自己打开
+```
+
+- **范围**：`-s` 可以是 `user`（配置目录的 `settings.json`，默认）、`project`（`.glados/settings.json`）或 `local`（`.glados/settings.local.json`）。安装时会在对应范围里把插件打开，卸载时把开关一起去掉。
+- **能装的来源**：市场内的相对路径、GitHub 仓库、git 地址、git 仓库的子目录；写了 sha 的会锁到那个提交。npm 之类的包、需要执行市场声明的安装命令的插件不支持，会直接报错。
+- **装在哪**：`<配置目录>/plugins/cache/<市场>/<插件>/<版本>/`，登记在 `plugins/installed_plugins.json`。
+- **给程序用**：`install`、`uninstall`、`update` 加 `--json` 时输出一行结果，成功是 `"outcome":"ok"`，失败是 `"outcome":"error"` 加 `failureCode`（如 `not_found`、`unsupported_source`、`ambiguous`）。
+- **第三方安装脚本**：有些插件或 MCP 的说明里让你跑 `npx …install`，这类脚本是往 Claude Code 的目录里装，GLaDOS 管不到。插件请改用 `glados plugin install`；MCP 服务用 `npx` 启动没问题，见下面的 `glados mcp add`。
 
 ## MCP 服务
 

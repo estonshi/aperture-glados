@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,10 +12,11 @@ import (
 	"text/tabwriter"
 
 	"github.com/estonshi/aperture-glados/internal/config"
+	"github.com/estonshi/aperture-glados/internal/market"
 	"github.com/estonshi/aperture-glados/internal/potat"
 )
 
-// 管理命令：glados mcp get / add / add-json / remove、glados plugin、glados agents、glados skills（dev-docs/07-cli.md §7.4）。
+// 管理命令：glados mcp get / add / add-json / remove、glados plugin（含市场和安装）、glados agents、glados skills（dev-docs/07-cli.md §7.4）。
 // 写法照 claude 的同名命令；这些命令只读写配置，不调模型。
 
 // subFlag 是管理命令自己的一个参数；value 表示后面带一个值，可以重复写。
@@ -319,19 +321,26 @@ func printMasked(w io.Writer, label string, m map[string]string, sep string) {
 	}
 }
 
-// runPlugin 是 glados plugin list / enable / disable；安装和市场管理在第二批。
+// runPlugin 是 glados plugin list / enable / disable / install / uninstall / update / marketplace。
 func runPlugin(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: glados plugin list [--json] | enable <plugin> [-s user|project|local] | disable [<plugin>] [-a] [-s user|project|local]")
+		fmt.Fprintln(stderr, "usage: glados plugin list [--available] [--json] | install <plugin>[@marketplace] [-s user|project|local] | uninstall <plugin> [-s] [--keep-data] | update <plugin> [-s] | enable <plugin> [-s] | disable [<plugin>] [-a] [-s] | marketplace add|list|remove|update")
 		return 2
 	}
 	sub, rest := args[0], args[1:]
 	jsonFlag := subFlag{[]string{"--json"}, false}
 	switch sub {
+	case "marketplace":
+		return runMarketplace(rest, stdout, stderr)
+	case "install", "i", "uninstall", "remove", "update":
+		return runPluginInstall(sub, rest, stdout, stderr)
 	case "list":
-		return manage(rest, []subFlag{jsonFlag}, stderr, func(a subArgs, cfg *config.Config) error {
+		return manage(rest, []subFlag{jsonFlag, {[]string{"--available"}, false}}, stderr, func(a subArgs, cfg *config.Config) error {
 			list, warnings := potat.ListPlugins(cfg)
 			warn(stderr, warnings)
+			if a.has("--available") {
+				return listAvailable(a, cfg, list, stdout, stderr)
+			}
 			if a.has("--json") {
 				return printJSON(stdout, nonNil(list))
 			}
@@ -390,6 +399,146 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "glados: unknown plugin command %q\n", sub)
 	return 2
+}
+
+// listAvailable 是 glados plugin list --available：JSON 里 installed 是装了的，available 是各市场里能装的。
+func listAvailable(a subArgs, cfg *config.Config, installed []potat.PluginListing, stdout, stderr io.Writer) error {
+	avail, warnings := market.ListAvailable(cfg)
+	warn(stderr, warnings)
+	if a.has("--json") {
+		return printJSON(stdout, map[string]any{"installed": nonNil(installed), "available": nonNil(avail)})
+	}
+	if len(avail) == 0 {
+		fmt.Fprintln(stdout, "No plugins available. Add a marketplace with: glados plugin marketplace add <source>")
+		return nil
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "PLUGIN\tVERSION\tDESCRIPTION")
+	for _, p := range avail {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", p.PluginID, dash(p.Version), clip(p.Description, 80))
+	}
+	return tw.Flush()
+}
+
+// runPluginInstall 是 glados plugin install / uninstall / update；--json 时成功失败都打一行结果，失败带 failureCode。
+func runPluginInstall(sub string, args []string, stdout, stderr io.Writer) int {
+	flags := []subFlag{scopeFlag, {[]string{"--json"}, false}}
+	if sub == "uninstall" || sub == "remove" {
+		flags = append(flags, subFlag{[]string{"--keep-data"}, false})
+	}
+	return manage(args, flags, stderr, func(a subArgs, cfg *config.Config) error {
+		if len(a.pos) != 1 {
+			return usageError(fmt.Sprintf("usage: glados plugin %s <plugin> [-s user|project|local]", sub))
+		}
+		var res market.Result
+		var err error
+		switch sub {
+		case "install", "i":
+			res, err = market.Install(context.Background(), cfg, a.pos[0], a.one("--scope"))
+		case "update":
+			res, err = market.Update(context.Background(), cfg, a.pos[0], a.one("--scope"))
+		default:
+			res, err = market.Uninstall(cfg, a.pos[0], a.one("--scope"), a.has("--keep-data"))
+		}
+		if a.has("--json") {
+			if err != nil {
+				_ = printJSON(stdout, map[string]any{"outcome": "error", "failureCode": market.Code(err), "message": err.Error()})
+				return err
+			}
+			return printJSON(stdout, struct {
+				Outcome string `json:"outcome"`
+				market.Result
+			}{"ok", res})
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case sub == "uninstall" || sub == "remove":
+			fmt.Fprintf(stdout, "Uninstalled %s (%s scope)\n", res.ID, res.Scope)
+		case res.Unchanged:
+			fmt.Fprintf(stdout, "%s %s is already installed and up to date (%s scope)\n", res.ID, res.Version, res.Scope)
+		case res.Previous != "" && res.Previous != res.Version:
+			fmt.Fprintf(stdout, "Updated %s from %s to %s (%s scope)\n", res.ID, res.Previous, res.Version, res.Scope)
+		default:
+			fmt.Fprintf(stdout, "Installed %s %s (%s scope)\n  %s\n", res.ID, res.Version, res.Scope, res.InstallPath)
+		}
+		return nil
+	})
+}
+
+// runMarketplace 是 glados plugin marketplace add / list / remove / update。
+func runMarketplace(args []string, stdout, stderr io.Writer) int {
+	usage := "usage: glados plugin marketplace add <owner/repo | git URL | path | " + market.DirectoryName + "> | list [--json] | remove <name> | update [<name>]"
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	sub, rest := args[0], args[1:]
+	return manage(rest, []subFlag{{[]string{"--json"}, false}}, stderr, func(a subArgs, cfg *config.Config) error {
+		switch {
+		case sub == "add" && len(a.pos) == 1:
+			m, err := market.AddMarketplace(context.Background(), cfg, a.pos[0])
+			if market.Code(err) == "already_added" {
+				fmt.Fprintf(stdout, "Marketplace %s is already added\n", m.Name)
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "Added marketplace %s\n", m.Name)
+			return nil
+		case sub == "list" && len(a.pos) == 0:
+			list, err := market.ListMarketplaces(cfg)
+			if err != nil {
+				return err
+			}
+			if a.has("--json") {
+				rows := make([]map[string]any, 0, len(list))
+				for _, m := range list {
+					row := map[string]any{"name": m.Name, "source": m.Source.Source, "installLocation": m.InstallLocation, "lastUpdated": m.LastUpdated}
+					for k, v := range map[string]string{"repo": m.Source.Repo, "url": m.Source.URL, "path": m.Source.Path, "ref": m.Source.Ref} {
+						if v != "" {
+							row[k] = v
+						}
+					}
+					rows = append(rows, row)
+				}
+				return printJSON(stdout, rows)
+			}
+			if len(list) == 0 {
+				fmt.Fprintln(stdout, "No marketplaces added.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "MARKETPLACE\tSOURCE\tUPDATED")
+			for _, m := range list {
+				src := m.Source.Source + ": " + cmp.Or(m.Source.Repo, m.Source.URL, m.Source.Path)
+				if m.Source.Ref != "" {
+					src += "#" + m.Source.Ref
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Name, src, dash(m.LastUpdated))
+			}
+			return tw.Flush()
+		case (sub == "remove" || sub == "rm") && len(a.pos) == 1:
+			removed, err := market.RemoveMarketplace(cfg, a.pos[0])
+			for _, id := range removed {
+				fmt.Fprintf(stdout, "Uninstalled %s\n", id)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "Removed marketplace %s\n", a.pos[0])
+			return nil
+		case sub == "update" && len(a.pos) <= 1:
+			done, err := market.UpdateMarketplace(context.Background(), cfg, strings.Join(a.pos, ""))
+			for _, n := range done {
+				fmt.Fprintf(stdout, "Updated marketplace %s\n", n)
+			}
+			return err
+		}
+		return usageError(usage)
+	})
 }
 
 // runExtensions 是 glados agents / skills 的 list / create / remove，两组只差文件的样子。

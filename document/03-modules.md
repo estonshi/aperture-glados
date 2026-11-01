@@ -10,7 +10,7 @@
 
 - `args.go`：解析命令行参数。`-p` 是一个开关，提示词放在最后，或者从标准输入读；`--allowedTools` 这类参数可以重复写，也可以一次跟多个值。
 - `main.go`：按子命令分发到终端界面、无头模式、`serve`、`version`。
-- `mcp.go`、`manage.go`：管理命令。`glados mcp` 的 list、get、add、add-json、remove、login、logout，以及 `glados plugin`、`glados agents`、`glados skills`。这些命令只读写配置，不调模型。
+- `mcp.go`、`manage.go`：管理命令。`glados mcp` 的 list、get、add、add-json、remove、login、logout，以及 `glados plugin`（含市场和安装）、`glados agents`、`glados skills`。这些命令只读写配置，不调模型。
 
 ### `internal/cli`
 
@@ -30,6 +30,18 @@
 - `cards.go`：把 `/context`、`/usage` 的结果整理成卡片数据。
 - `asker.go`：审批。发出 `permission_request` 事件，然后等宿主回答。
 - `uuids.go`：宿主给每条消息分配的 id 和内核内部 id 的对照表，回退和分叉都靠它定位。
+
+### `internal/market`
+
+插件市场和安装，给 `glados plugin marketplace`、`install`、`uninstall`、`update` 用。
+
+- `market.go`：市场的添加、列表、更新、删除，登记在 `known_marketplaces.json`。
+- `catalog.go`：读市场里的 `marketplace.json`，把每个插件的来源翻译成安装步骤，列出能装的插件。
+- `directory.go`：Anthropic 在线插件目录：分页拉取、给每个插件起安装用的短名、本地缓存。
+- `install.go`：装、卸、更新插件，维护 `installed_plugins.json` 和 settings 里的开关，清理没人用的缓存。
+- `git.go`：调本机 `git` 拉取指定提交，复制插件目录。
+
+写出来的目录和文件就是插件加载时读的那些，加载那边不需要知道插件是怎么装进来的。
 
 ### `internal/stdio`
 

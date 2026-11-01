@@ -102,7 +102,8 @@ glados --resume <id> --fork-session   # 在新会话里接着聊，原来的会�
 |---|---|
 | `glados mcp list` / `get` / `add` / `add-json` / `remove` | 管理 MCP 服务 |
 | `glados mcp login` / `logout <服务名>` | 登录、登出需要 OAuth 的 MCP 服务 |
-| `glados plugin list` / `enable` / `disable` | 查看已装的插件，打开或关闭 |
+| `glados plugin marketplace add` / `list` / `remove` / `update` | 管理插件市场 |
+| `glados plugin install` / `uninstall` / `update` / `list` / `enable` / `disable` | 装、卸、更新插件，查看和开关 |
 | `glados agents list` / `create` / `remove` | 管理自定义子 agent |
 | `glados skills list` / `create` / `remove` | 管理技能 |
 

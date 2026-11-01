@@ -149,6 +149,18 @@ func SetEnabledPlugin(path, id string, on bool) error {
 	})
 }
 
+// RemoveEnabledPlugin 卸载插件时把它从开关表里拿掉；文件不存在就不建。
+func RemoveEnabledPlugin(path, id string) error {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return editSettings(path, func(doc map[string]any) {
+		if m, _ := doc["enabledPlugins"].(map[string]any); m != nil {
+			delete(m, id)
+		}
+	})
+}
+
 // ApproveProjectMCP 照 CC 记下对项目里 MCP server 的选择：yes 记进 enabledMcpjsonServers，all 是 enableAllProjectMcpServers，no 记进 disabledMcpjsonServers。
 func ApproveProjectMCP(path, name, choice string) error {
 	return editSettings(path, func(doc map[string]any) {
