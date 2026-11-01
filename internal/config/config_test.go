@@ -33,8 +33,16 @@ func TestLoadPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Model.Name != DefaultModel {
-		t.Errorf("default model = %s", cfg.Model.Name)
+	// 协议只是接口格式：地址和模型都没有默认值，要对话时缺哪个报哪个；只用来查 MCP 的不要求。
+	if cfg.Model.Name != "" || cfg.Model.BaseURL != "" {
+		t.Errorf("no defaults expected: %+v", cfg.Model)
+	}
+	if err := cfg.CheckModel(); err == nil || !strings.Contains(err.Error(), "GLADOS_BASE_URL") {
+		t.Errorf("missing base URL: %v", err)
+	}
+	cfg.Model.BaseURL = "https://gw.invalid"
+	if err := cfg.CheckModel(); err == nil || !strings.Contains(err.Error(), "GLADOS_MODEL") {
+		t.Errorf("missing model: %v", err)
 	}
 
 	// 同一套 GLADOS_ 变量，协议由 --api 定；ANTHROPIC_* / OPENAI_* 不再读。
@@ -46,8 +54,8 @@ func TestLoadPrecedence(t *testing.T) {
 	if cfg, _ := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, old); cfg.Model.APIKey != "" || cfg.Model.BaseURL != "" {
 		t.Errorf("ANTHROPIC_* should be ignored: %+v", cfg.Model)
 	}
-	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, old); err == nil {
-		t.Error("OPENAI_MODEL should be ignored, so openai.chat has no model")
+	if cfg, _ := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, old); cfg.Model.Name != "" || cfg.Model.APIKey != "" {
+		t.Errorf("OPENAI_* should be ignored: %+v", cfg.Model)
 	}
 }
 
@@ -107,7 +115,7 @@ func TestLoadUnknownAPI(t *testing.T) {
 	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: "nope"}, envOf(nil)); err == nil {
 		t.Error("want error for unknown api")
 	}
-	if _, err := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat}, envOf(nil)); err == nil {
+	if cfg, _ := Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", API: APIOpenAIChat, BaseURL: "https://gw.invalid"}, envOf(nil)); cfg.CheckModel() == nil {
 		t.Error("want error when openai api has no model")
 	}
 }

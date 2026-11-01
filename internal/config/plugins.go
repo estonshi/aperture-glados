@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,8 +24,9 @@ type SubagentSpec struct {
 
 // PluginRef 是一个候选插件目录；ID 是安装清单里的「名字@市场」，--plugin-dir 和 App 给的没有 ID、不看 enabledPlugins。
 type PluginRef struct {
-	Root string
-	ID   string
+	Root  string
+	ID    string
+	Scope string // 安装清单里取中的那一条的范围：user / project / local；--plugin-dir 的为空
 }
 
 // PluginRefs 是候选插件，同名时排前面的赢：--plugin-dir 和 App 给的，glados 的安装清单，兼容时 Claude 的安装清单（dev-docs/reminders.md 第 19 条）。
@@ -69,7 +71,7 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 	sort.Strings(ids)
 	var out []PluginRef
 	for _, id := range ids {
-		best, root := 0, ""
+		best, root, scope := 0, "", ""
 		for _, r := range doc.Plugins[id] {
 			if r.InstallPath == "" || rank[r.Scope] <= best {
 				continue
@@ -79,7 +81,7 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 					continue
 				}
 			}
-			best, root = rank[r.Scope], r.InstallPath
+			best, root, scope = rank[r.Scope], r.InstallPath, cmp.Or(r.Scope, "user")
 		}
 		if root == "" {
 			continue
@@ -87,7 +89,7 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(dir, root)
 		}
-		out = append(out, PluginRef{Root: root, ID: id})
+		out = append(out, PluginRef{Root: root, ID: id, Scope: scope})
 	}
 	return out, nil
 }

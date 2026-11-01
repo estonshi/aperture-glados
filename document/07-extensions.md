@@ -34,6 +34,14 @@ allowed-tools: Bash(git log *)
   - 在 `settings.json` 里设置 `"disableSkillShellExecution": true` 可以关掉这个功能，命令会被替换成一段占位文字。
 - **查找范围**：项目技能从工作目录往上一直找到仓库根目录，沿途每一层的 `.glados/skills/` 都算。
 
+**用命令管理：**
+
+```bash
+glados skills list                                   # 列出生效的技能、来源和说明（--json 输出 JSON）
+glados skills create release-notes -d "根据最近的提交写发布说明。用户要写 release notes 时用。"   # 默认建在项目的 .glados/skills/ 下，-s user 建在配置目录下
+glados skills remove release-notes                   # 只删 GLaDOS 自己的用户级、项目级技能
+```
+
 ## 自定义子 agent
 
 子 agent 是一个有专门分工的助手，比如代码审查员、测试编写员。主对话可以把活派给它，它干完把结论带回来。定义文件放在 `agents/<名字>.md`：
@@ -53,6 +61,16 @@ model: grand
 - **内置三个子 agent**：general-purpose（通用）、Explore（只读，找代码）、Plan（只读，出方案）。你定义一个同名的，就会替换掉内置的。
 - **同名时的优先级**：宿主应用传入的 > GLaDOS 项目级 > GLaDOS 用户级 > Claude Code 项目级 > Claude Code 用户级 > 插件 > 内置。
 
+**用命令管理：**
+
+```bash
+glados agents list                                   # 列出生效的子 agent：来源、模型档位、说明（--json 输出 JSON）
+glados agents create reviewer -d "审查代码改动，找 bug 和风险。" --tools "Read, Grep, Glob" --model grand
+glados agents remove reviewer                        # 内置的、插件带的子 agent 删不掉
+```
+
+`create` 默认建在项目的 `.glados/agents/` 下，加 `-s user` 建在配置目录下；`--prompt` 可以直接写上指令，不写就生成只有头部的文件，你再自己补上。
+
 ## 自定义斜杠命令
 
 把常用的提示词存成文件 `commands/<名字>.md`，以后输入 `/名字` 就会把正文当作提示词发出去。子目录会成为名字的一部分，比如 `commands/frontend/component.md` 对应 `/frontend:component`。
@@ -71,6 +89,16 @@ model: grand
 - **暂不支持**：`userConfig`、`.mcpb` 包、`lspServers`、`outputStyles`、`monitors`、`themes`、`workflows`、`dependencies`，以及插件自带的 `settings.json`。
 - **GLaDOS 只负责加载，不负责安装**。安装由宿主应用来做，比如 aperture-desktop 的插件市场；你也可以手动放进 `plugins/` 目录。
 
+**查看和开关插件：**
+
+```bash
+glados plugin list                       # 装了哪些插件、版本、安装范围，以及在当前项目里开没开（--json 输出 JSON）
+glados plugin disable my-plugin@market   # 关掉，写进插件安装范围对应的 settings.json
+glados plugin enable my-plugin@market -s local   # 只在这个项目里为自己打开
+```
+
+`-s` 可以是 `user`（配置目录的 `settings.json`）、`project`（`.glados/settings.json`）或 `local`（`.glados/settings.local.json`）。插件的安装和市场管理还没有命令。
+
 ## MCP 服务
 
 MCP 让 GLaDOS 能用上外部系统的能力，比如 issue 跟踪、数据库、内部 API。配置写在 `mcp.json` 里：
@@ -83,6 +111,18 @@ MCP 让 GLaDOS 能用上外部系统的能力，比如 issue 跟踪、数据库�
   }
 }
 ```
+
+**用命令增删：**
+
+```bash
+glados mcp add db -e DB_URL='${DB_URL}' -- npx -y @example/db-mcp      # 本地进程
+glados mcp add -t http github https://api.example.com/mcp -H "Authorization: Bearer \${GITHUB_TOKEN}"
+glados mcp add-json local '{"type":"stdio","command":"my-mcp"}'
+glados mcp get github                                                  # 看配置（密钥打码）和连接状态
+glados mcp remove db
+```
+
+默认写进配置目录的 `mcp.json`，加 `-s project` 写进项目的 `.glados/mcp.json`。
 
 - **连接方式**：支持本地进程（stdio）和 Streamable HTTP（`"type": "http"`）。`sse`、`ws` 类型会被跳过，并在状态里标出来。
 - **变量**：支持 `${VAR}` 和 `${VAR:-默认值}`。为了安全，远程服务的 `url` 和 `headers` 不会展开模型接口 Key 这类凭据变量。

@@ -26,33 +26,35 @@ go env -w GOPRIVATE=github.com/estonshi
 | 变量 | 作用 |
 |---|---|
 | `GLADOS_API_KEY` | 模型服务的 Key |
-| `GLADOS_BASE_URL` | 服务地址。直连官方服务时可以不设 |
+| `GLADOS_BASE_URL` | 模型服务的地址 |
 | `GLADOS_MODEL` | 模型名 |
 
 接口类型用 `--api` 选择，默认是 `anthropic.messages`。
 
-**Anthropic Messages**：Anthropic 官方服务，或者兼容这种接口的网关。
+三个变量都必须设，没有默认值，缺了会直接报错并告诉你缺哪个。
+
+**服务讲 Anthropic Messages 协议时**（`--api` 的默认值）：
 
 ```bash
 export GLADOS_API_KEY=sk-...
-export GLADOS_BASE_URL=https://your-gateway.example.com   # 末尾不带 /v1；不设就连 https://api.anthropic.com
-export GLADOS_MODEL=claude-opus-5-5                       # 可选，默认就是它
+export GLADOS_BASE_URL=https://your-gateway.example.com   # 末尾不带 /v1
+export GLADOS_MODEL=your-model
 glados
 ```
 
-**OpenAI Chat Completions / Responses**：OpenAI 官方服务，或者兼容这两种接口的网关。
+**服务讲 OpenAI Chat Completions 或 Responses 协议时**：
 
 ```bash
 export GLADOS_API_KEY=sk-...
-export GLADOS_BASE_URL=https://api.example.com/v1   # 末尾要带 /v1；不设就连 https://api.openai.com/v1
-export GLADOS_MODEL=gpt-5.6-sol                      # 必填，没有默认值
+export GLADOS_BASE_URL=https://your-gateway.example.com/v1   # 末尾要带 /v1
+export GLADOS_MODEL=your-model
 glados --api openai.chat          # 或者 --api openai.responses
 ```
 
 几点说明：
 
 - 命令行的 `--model`、`--base-url` 会覆盖环境变量。
-- 在模型名后面加上 `[1m]`，就会使用 1M 的上下文窗口，例如 `--model 'claude-opus-5-5[1m]'`。
+- 在模型名后面加上 `[1m]`，就会使用 1M 的上下文窗口，例如 `--model 'your-model[1m]'`。
 - 同一个网关上，不同的模型可能要走不同的接口，以网关自己的文档为准。
 
 ## 3. 第一次运行
@@ -93,6 +95,18 @@ glados --resume <id> --fork-session   # 在新会话里接着聊，原来的会�
 ```
 
 会话保存在 `~/.config/glados/store/` 下。
+
+## 管理命令
+
+| 命令 | 作用 |
+|---|---|
+| `glados mcp list` / `get` / `add` / `add-json` / `remove` | 管理 MCP 服务 |
+| `glados mcp login` / `logout <服务名>` | 登录、登出需要 OAuth 的 MCP 服务 |
+| `glados plugin list` / `enable` / `disable` | 查看已装的插件，打开或关闭 |
+| `glados agents list` / `create` / `remove` | 管理自定义子 agent |
+| `glados skills list` / `create` / `remove` | 管理技能 |
+
+这些命令不需要配置模型，`list` 都可以加 `--json` 输出 JSON。用法见[扩展](07-extensions.md)。
 
 ## 常用斜杠命令
 

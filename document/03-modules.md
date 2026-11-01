@@ -10,7 +10,7 @@
 
 - `args.go`：解析命令行参数。`-p` 是一个开关，提示词放在最后，或者从标准输入读；`--allowedTools` 这类参数可以重复写，也可以一次跟多个值。
 - `main.go`：按子命令分发到终端界面、无头模式、`serve`、`version`。
-- `mcp.go`：`glados mcp login | logout | list` 三个子命令。
+- `mcp.go`、`manage.go`：管理命令。`glados mcp` 的 list、get、add、add-json、remove、login、logout，以及 `glados plugin`、`glados agents`、`glados skills`。这些命令只读写配置，不调模型。
 
 ### `internal/cli`
 
@@ -63,6 +63,7 @@
 - `plugins.go`：插件，加载其中的命令、技能、子 agent、hooks、MCP 和 `bin/` 目录。
 - `mcp.go`、`mcpauth.go`：MCP 服务的装配、状态和 OAuth 登录。
 - `permissions.go`：把配置里的模式和规则组装成审批者、模式管理和全局规则，并挂上 hooks。
+- `manage.go`：管理命令用的列表和增删。不建 agent、不连 MCP，列表的算法和会话里一样。
 - `sessions.go`、`control.go`、`extras.go`：会话的恢复、分叉、回退，旁路提问，标题生成和下一句预测。
 
 ### `internal/perm`

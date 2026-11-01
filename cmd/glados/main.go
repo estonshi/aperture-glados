@@ -30,6 +30,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer stop()
 		return runMCP(ctx, args[1:], stdout, stderr)
 	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "plugin", "plugins":
+			return runPlugin(args[1:], stdout, stderr)
+		case "agents", "skills":
+			return runExtensions(args[0], args[1:], stdout, stderr)
+		}
+	}
 	o, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
@@ -54,6 +62,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cfg, err := config.Load(o.flags, os.Getenv)
+	if err == nil {
+		err = cfg.CheckModel()
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
 		return 2

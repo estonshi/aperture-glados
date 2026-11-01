@@ -7,7 +7,7 @@ GLaDOS 是一个用 Go 写成的编码 agent。把它放进你的项目目录，
 ## 为什么用它
 
 - **一个二进制，开箱即用**。不依赖运行时，编译出来拷到哪台机器上都能跑。
-- **模型随你选**。支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 三种接口，官方服务和各类兼容网关都能接。还可以给子任务配置更小、更便宜的模型。
+- **模型随你选**。支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 三种接口协议，任何提供这些协议的模型服务或网关都能接。还可以给子任务配置更小、更便宜的模型。
 - **权限收放自如**。五种权限模式，从「只看不动」到「放手去做」，配合细到单条命令、单个文件的放行和拦截规则；团队和公司层面的策略也能统一下发。
 - **越用越顺手**。项目说明、长期记忆、技能（skills）、自定义子 agent、斜杠命令、插件、MCP 外部工具，都可以沉淀下来，跟着项目走、和团队共享。
 - **好嵌入**。`glados serve --stdio` 提供一套简洁的 JSON-RPC 协议：界面和会话管理交给你的应用，干活交给 GLaDOS。
@@ -20,8 +20,8 @@ make install
 
 # 配好模型
 export GLADOS_API_KEY=sk-...
-export GLADOS_BASE_URL=https://your-gateway.example.com   # 走网关时填；直连官方服务可以不设
-export GLADOS_MODEL=claude-opus-5-5                       # Anthropic 接口可省略，默认就是它
+export GLADOS_BASE_URL=https://your-gateway.example.com   # 模型服务的地址
+export GLADOS_MODEL=your-model                            # 模型名
 
 # 进入项目，开始对话
 cd ~/code/my-project
@@ -36,7 +36,7 @@ glados --enable-bash --permission-mode acceptEdits   # 允许它跑命令，改�
 glados --continue                                    # 接着这个目录里上一次的对话
 ```
 
-模型接口默认是 Anthropic Messages。要用 OpenAI 接口，变量还是这三个，加上 `--api openai.chat` 或 `--api openai.responses` 就行；注意这时 `GLADOS_BASE_URL` 末尾要带 `/v1`，而且必须设 `GLADOS_MODEL`。更多细节见 [快速开始](document/04-getting-started.md)。
+这三个变量都要设，没有默认值。接口协议用 `--api` 选，默认是 Anthropic Messages；服务讲的是 OpenAI 协议的话，加上 `--api openai.chat` 或 `--api openai.responses`，这时 `GLADOS_BASE_URL` 末尾要带 `/v1`。更多细节见 [快速开始](document/04-getting-started.md)。
 
 ## 它能做什么
 

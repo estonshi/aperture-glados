@@ -38,6 +38,7 @@ type pluginSet struct {
 
 type pluginManifest struct {
 	Name           string          `json:"name"`
+	Version        string          `json:"version"`
 	DefaultEnabled *bool           `json:"defaultEnabled"`
 	Commands       json.RawMessage `json:"commands"`
 	Skills         json.RawMessage `json:"skills"`
@@ -45,6 +46,29 @@ type pluginManifest struct {
 	Hooks          json.RawMessage `json:"hooks"`
 	MCPServers     json.RawMessage `json:"mcpServers"`
 	UserConfig     json.RawMessage `json:"userConfig"`
+}
+
+// pluginSwitches 是各处 enabledPlugins 合起来的开关：托管的压过各份 settings，settings 里高优先级的赢。
+func pluginSwitches(cfg *config.Config) map[string]bool {
+	enabled := map[string]bool{}
+	if policy, err := perm.LoadPolicy(cfg.PolicyPaths); err == nil && policy.EnabledPlugins != nil {
+		enabled = policy.EnabledPlugins
+	}
+	layered, _ := perm.LoadSettings(settingsFiles(cfg), cfg.Workdir, cfg.Home)
+	for id, on := range layered.EnabledPlugins {
+		if _, ok := enabled[id]; !ok {
+			enabled[id] = on
+		}
+	}
+	return enabled
+}
+
+// pluginOn 是装好的插件开没开：没写开关的照 CC 看清单的 defaultEnabled。
+func pluginOn(enabled map[string]bool, id string, m pluginManifest) bool {
+	if on, ok := enabled[id]; ok {
+		return on
+	}
+	return m.DefaultEnabled == nil || *m.DefaultEnabled
 }
 
 // pluginName 照 CC：不能有空格、@、:、路径分隔符。
@@ -58,19 +82,7 @@ func loadPlugins(cfg *config.Config) pluginSet {
 	if len(refs) == 0 {
 		return set
 	}
-	enabled := map[string]bool{}
-	if policy, err := perm.LoadPolicy(cfg.PolicyPaths); err == nil {
-		enabled = policy.EnabledPlugins
-	}
-	layered, _ := perm.LoadSettings(settingsFiles(cfg), cfg.Workdir, cfg.Home)
-	for id, on := range layered.EnabledPlugins {
-		if _, ok := enabled[id]; !ok {
-			if enabled == nil {
-				enabled = map[string]bool{}
-			}
-			enabled[id] = on
-		}
-	}
+	enabled := pluginSwitches(cfg)
 	seenRoot, seenName := map[string]bool{}, map[string]bool{}
 	for _, ref := range refs {
 		root := filepath.Clean(ref.Root)
@@ -83,14 +95,8 @@ func loadPlugins(cfg *config.Config) pluginSet {
 			set.warnings = append(set.warnings, fmt.Sprintf("plugin %s: %v", root, err))
 			continue
 		}
-		if ref.ID != "" {
-			on, ok := enabled[ref.ID]
-			if !ok {
-				on = m.DefaultEnabled == nil || *m.DefaultEnabled
-			}
-			if !on {
-				continue
-			}
+		if ref.ID != "" && !pluginOn(enabled, ref.ID, m) {
+			continue
 		}
 		name := m.Name
 		if name == "" {

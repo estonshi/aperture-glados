@@ -30,7 +30,7 @@ GLADOS_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/gla
 ```jsonc
 {"jsonrpc":"2.0","id":2,"method":"session/open","params":{
   "cwd":"/path/to/project","configDir":"/Users/me/.config/glados",
-  "provider":{"api":"anthropic.messages","baseUrl":"https://gateway.example.com","model":"claude-opus-5-5","effort":"high"},
+  "provider":{"api":"anthropic.messages","baseUrl":"https://gateway.example.com","model":"your-model","effort":"high"},
   "aliasModels":{"haiku":"small-model","opus":"large-model"},
   "permissionMode":"default","allowRules":["Bash(npm test:*)"],
   "mcpServers":[], "pluginPaths":[], "subagents":[]

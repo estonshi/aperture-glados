@@ -200,5 +200,5 @@ func usage(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  %-40s %s\n", left, s.help)
 	}
-	fmt.Fprint(w, "\nCommands:\n  serve --stdio                            run for a host over JSON-RPC on stdin / stdout\n  mcp login|logout <name>, mcp list        sign in to an MCP server, sign out, or check the configured servers\n  version                                  print the version\n")
+	fmt.Fprint(w, "\nCommands:\n  serve --stdio                            run for a host over JSON-RPC on stdin / stdout\n  mcp list|get|add|add-json|remove|login|logout   manage MCP servers\n  plugin list|enable|disable               list installed plugins and turn them on or off\n  agents list|create|remove                manage custom subagents\n  skills list|create|remove                manage skills\n  version                                  print the version\n")
 }

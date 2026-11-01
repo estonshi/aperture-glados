@@ -217,6 +217,9 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 		f.Model = first(pr.Model, f.Model)
 	}
 	cfg, err := config.Load(f, o.Getenv)
+	if err == nil {
+		err = cfg.CheckModel()
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -27,7 +27,7 @@ GLaDOS 的 agent 内核是 [potatOS](https://github.com/estonshi/aperture-potato
 
 | 能力 | 说明 |
 |---|---|
-| 模型接口 | Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 三种，官方服务和各类兼容网关（LiteLLM、OpenRouter、DeepSeek、OpenCode 等）都能接 |
+| 模型接口 | Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 三种接口协议，任何提供这些协议的模型服务或网关都能接，例如 LiteLLM、OpenRouter、DeepSeek、OpenCode |
 | 工具 | 读写和编辑文件（Read、Write、Edit）、按名字和内容搜索（Glob、Grep）、执行 shell 命令（Bash，需手动开启）、抓取网页和联网搜索（WebFetch、WebSearch）、待办清单、向你提问、派子 agent、加载技能、长期记忆、历史检索、后台任务，以及各种 MCP 工具 |
 | 权限 | 五种模式（`default`、`acceptEdits`、`plan`、`bypassPermissions`、`rules`）；allow / ask / deny 三类规则；项目信任；公司策略；hooks |
 | 项目上下文 | `GLADOS.md` 或 `AGENTS.md` 里的项目说明、`rules/` 目录、长期记忆 |

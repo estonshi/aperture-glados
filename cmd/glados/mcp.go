@@ -20,10 +20,13 @@ var mcpShared = []string{"--cwd", "--config-dir", "--claude-code-policy", "--mcp
 // runMCP 是 glados mcp login / logout / list，输出照 claude mcp 的说法，App 现在就是按这些话解析的（dev-docs/reminders.md 第 18 条）。
 func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: glados mcp login <name> [--url <url>] [--transport http] [--header \"K: V\"] [--client-id <id>] [--callback-port <port>] | logout <name> | list")
+		fmt.Fprintln(stderr, "usage: glados mcp list | get <name> | add [options] <name> <command or url> [args…] | add-json <name> <json> | remove <name> | login <name> [--url <url>] [--transport http] [--header \"K: V\"] [--client-id <id>] [--callback-port <port>] | logout <name>")
 		return 2
 	}
 	sub, rest := args[0], args[1:]
+	if code := runMCPManage(ctx, sub, rest, stdout, stderr); code >= 0 {
+		return code
+	}
 	o := &options{}
 	login := config.MCPServer{Type: "http", Scope: "dynamic"}
 	var oauth config.MCPOAuth

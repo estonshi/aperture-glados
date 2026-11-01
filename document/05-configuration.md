@@ -62,8 +62,8 @@ GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；
 | 变量 | 作用 |
 |---|---|
 | `GLADOS_API_KEY` | 模型服务的 Key |
-| `GLADOS_BASE_URL` | 服务地址。Anthropic 接口末尾不带 `/v1`，OpenAI 接口末尾带 `/v1`；不设就连官方服务 |
-| `GLADOS_MODEL` | 模型名。Anthropic 接口默认 `claude-opus-5-5`，OpenAI 接口必填 |
+| `GLADOS_BASE_URL` | 模型服务的地址，必填。Anthropic Messages 协议末尾不带 `/v1`，OpenAI 两种协议末尾带 `/v1` |
+| `GLADOS_MODEL` | 模型名，必填 |
 | `GLADOS_MODEL_MINI` / `_STANDARD` / `_GRAND` / `_TITAN` | 模型分档，见下文 |
 | `GLADOS_CONFIG_DIR` | 配置目录 |
 | `CLAUDE_CONFIG_DIR` | 兼容模式下 Claude Code 配置的位置（默认 `~/.claude`） |

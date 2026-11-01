@@ -146,7 +146,7 @@ jq -e '.is_error == false' result.json
 | 现象 | 排查方向 |
 |---|---|
 | 拉依赖时报 `SECURITY ERROR`，或者编出来的程序行为不对 | 没有设置 `GOPRIVATE=github.com/estonshi` |
-| 报 `no model set for api openai.chat` | OpenAI 接口没有默认模型，设置 `GLADOS_MODEL` 或使用 `--model` |
+| 报 `no base URL` 或 `no model` | 地址和模型都没有默认值，设置 `GLADOS_BASE_URL`、`GLADOS_MODEL`，或者用 `--base-url`、`--model` |
 | 模型说自己没法执行命令 | 没有加 `--enable-bash` |
 | 项目里的放行规则不生效 | 项目还没信任（无头模式和 serve 不会弹出信任确认），或者被拦截、「要问」规则压住了 |
 | MCP 工具没有出现 | 用 `glados mcp list` 查看状态：`needs-auth` 需要登录，`failed` 看 stderr 里的原因，`sse` 类型暂不支持 |

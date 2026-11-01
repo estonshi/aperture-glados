@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +74,54 @@ func TestMCPServersPrecedence(t *testing.T) {
 	cfg.ClaudeCompat = false
 	if list, _ := cfg.MCPServers(nil, false); len(list) != 3 {
 		t.Errorf("without compat only glados's files: %v", list)
+	}
+}
+
+// glados mcp add / remove 写的文件：别的字段原样留着，重名、sse、http 没地址都拒；新建的文件是 0600。
+func TestEditMCPFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "mcp.json")
+	if err := AddMCPServer(path, "db", json.RawMessage(`{"type":"stdio","command":"db-mcp","env":{"K":"v"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("new file mode %v %v", st, err)
+	}
+	raw, _ := os.ReadFile(path)
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["other"] = "kept"
+	raw, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct{ name, entry string }{
+		{"db", `{"type":"stdio","command":"x"}`},
+		{"s", `{"type":"sse","url":"https://x"}`},
+		{"h", `{"type":"http"}`},
+		{"c", `{"type":"stdio"}`},
+	} {
+		if err := AddMCPServer(path, bad.name, json.RawMessage(bad.entry)); err == nil {
+			t.Errorf("%s %s should be refused", bad.name, bad.entry)
+		}
+	}
+	if err := AddMCPServer(path, "gh", json.RawMessage(`{"type":"http","url":"https://x/mcp"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !HasMCPServer(path, "db") || !HasMCPServer(path, "gh") {
+		t.Error("both servers should be there")
+	}
+	if ok, err := RemoveMCPServer(path, "db"); !ok || err != nil {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if ok, _ := RemoveMCPServer(path, "db"); ok {
+		t.Error("removing twice should report not found")
+	}
+	raw, _ = os.ReadFile(path)
+	if !strings.Contains(string(raw), `"other": "kept"`) || strings.Contains(string(raw), "db-mcp") || !HasMCPServer(path, "gh") {
+		t.Errorf("file after remove: %s", raw)
+	}
+	list, warnings := ParseMCPConfig(raw, "user", path)
+	if len(warnings) > 0 || len(list) != 1 || list[0].URL != "https://x/mcp" {
+		t.Errorf("re-read: %+v %v", list, warnings)
 	}
 }

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,8 +14,6 @@ const (
 	APIAnthropic       = "anthropic.messages"
 	APIOpenAIChat      = "openai.chat"
 	APIOpenAIResponses = "openai.responses"
-
-	DefaultModel = "claude-opus-5-5"
 
 	// oneMillionSuffix 是 Claude Code 的写法，模型名带它表示用 1M 窗口，发请求前要去掉。
 	oneMillionSuffix = "[1m]"
@@ -161,14 +160,9 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 	cfg.Model.BaseURL = first(f.BaseURL, getenv("GLADOS_BASE_URL"))
 	cfg.Model.APIKey = getenv("GLADOS_API_KEY")
 	switch cfg.Model.API {
-	case APIAnthropic:
-		cfg.Model.Name = first(cfg.Model.Name, DefaultModel)
-	case APIOpenAIChat, APIOpenAIResponses:
+	case APIAnthropic, APIOpenAIChat, APIOpenAIResponses:
 	default:
 		return nil, fmt.Errorf("unknown api %q (want %s, %s or %s)", cfg.Model.API, APIAnthropic, APIOpenAIChat, APIOpenAIResponses)
-	}
-	if cfg.Model.Name == "" {
-		return nil, fmt.Errorf("no model set for api %s", cfg.Model.API)
 	}
 	if name, ok := strings.CutSuffix(cfg.Model.Name, oneMillionSuffix); ok {
 		cfg.Model.Name, cfg.Model.ContextWindow = name, 1_000_000
@@ -182,6 +176,17 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// CheckModel 在要和模型对话前调用：协议只是接口格式，地址和模型都没有默认值；mcp 子命令不连模型，不查（2026-11-01 定）。
+func (c *Config) CheckModel() error {
+	switch {
+	case c.Model.BaseURL == "":
+		return errors.New("no base URL: set GLADOS_BASE_URL or --base-url")
+	case c.Model.Name == "":
+		return errors.New("no model: set GLADOS_MODEL or --model")
+	}
+	return nil
 }
 
 // PolicyPaths 是各平台托管设置的位置，格式相同（dev-docs/06-permissions.md §6.7）；Claude Code 的只在 claudeCode 为真时读。

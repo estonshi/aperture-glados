@@ -138,6 +138,17 @@ func AddAllow(path string, rules []string) error {
 	})
 }
 
+// SetEnabledPlugin 写这份 settings 的 enabledPlugins：glados plugin enable / disable 用。
+func SetEnabledPlugin(path, id string, on bool) error {
+	return editSettings(path, func(doc map[string]any) {
+		m, _ := doc["enabledPlugins"].(map[string]any)
+		if m == nil {
+			m = map[string]any{}
+		}
+		m[id], doc["enabledPlugins"] = on, m
+	})
+}
+
 // ApproveProjectMCP 照 CC 记下对项目里 MCP server 的选择：yes 记进 enabledMcpjsonServers，all 是 enableAllProjectMcpServers，no 记进 disabledMcpjsonServers。
 func ApproveProjectMCP(path, name, choice string) error {
 	return editSettings(path, func(doc map[string]any) {

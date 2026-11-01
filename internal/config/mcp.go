@@ -206,3 +206,106 @@ func (s MCPServer) MCPCommand() []string {
 	}
 	return append([]string{s.Command}, s.Args...)
 }
+
+// MCPFile 是 glados mcp add / remove 写的那份配置：user 是配置目录里的，project 是 cwd 下 .glados/ 里的，和读的时候一样。
+func (c *Config) MCPFile(scope string) (string, error) {
+	switch scope {
+	case "user":
+		return filepath.Join(c.ConfigDir, "mcp.json"), nil
+	case "project":
+		return filepath.Join(c.Workdir, ".glados", "mcp.json"), nil
+	}
+	return "", fmt.Errorf("unknown scope %q (want user or project)", scope)
+}
+
+// HasMCPServer 是这份配置里有没有这个名字。
+func HasMCPServer(path, name string) bool {
+	_, servers, err := readMCPFile(path)
+	_, ok := servers[name]
+	return err == nil && ok
+}
+
+// AddMCPServer 把一个 server 写进 path，校验的规矩和读配置时一样；重名、sse / ws 都报错。
+func AddMCPServer(path, name string, entry json.RawMessage) error {
+	list, warnings := parseMCPServers(map[string]json.RawMessage{name: entry}, "user", path)
+	if len(warnings) > 0 {
+		return fmt.Errorf("%s", warnings[0])
+	}
+	if len(list) != 1 {
+		return fmt.Errorf("mcp server %q is not usable", name)
+	}
+	if t := list[0].Type; t != "stdio" && t != "http" {
+		return fmt.Errorf("transport %s is not supported; use stdio or http", t)
+	}
+	if list[0].Type == "http" && list[0].URL == "" {
+		return fmt.Errorf("mcp server %q: an http server needs a url", name)
+	}
+	doc, servers, err := readMCPFile(path)
+	if err != nil {
+		return err
+	}
+	if _, ok := servers[name]; ok {
+		return fmt.Errorf("MCP server %s already exists in %s", name, path)
+	}
+	servers[name] = entry
+	return writeMCPFile(path, doc, servers)
+}
+
+// RemoveMCPServer 从 path 里删掉这个名字；没有回 false。
+func RemoveMCPServer(path, name string) (bool, error) {
+	doc, servers, err := readMCPFile(path)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := servers[name]; !ok {
+		return false, nil
+	}
+	delete(servers, name)
+	return true, writeMCPFile(path, doc, servers)
+}
+
+// readMCPFile 读出整份文件和其中的 mcpServers；文件不存在当空的，别的字段原样留着。
+func readMCPFile(path string) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
+	doc, servers := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return doc, servers, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, nil, fmt.Errorf("%s: %v", path, err)
+	}
+	if s, ok := doc["mcpServers"]; ok {
+		if err := json.Unmarshal(s, &servers); err != nil {
+			return nil, nil, fmt.Errorf("%s: mcpServers: %v", path, err)
+		}
+	}
+	return doc, servers, nil
+}
+
+// writeMCPFile 先写临时文件再改名；新建的用 0600，里面常有 token。
+func writeMCPFile(path string, doc, servers map[string]json.RawMessage) error {
+	s, err := json.Marshal(servers)
+	if err != nil {
+		return err
+	}
+	doc["mcpServers"] = s
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
