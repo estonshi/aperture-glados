@@ -494,3 +494,50 @@ func TestResumeAt(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// 被 UserPromptSubmit hook 拦下的消息没进对话：回滚到它不报「压缩之前」；它后面进了对话的照样退掉。
+func TestRewindHookBlockedMessage(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "one"}, {Text: "three"}, {Text: "four"}, {Text: "six"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	hook := filepath.Join(confDir, "block.sh")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngrep -q BLOCKME && { echo blocked by test >&2; exit 2; }\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` + hook + `"}]}]}}`
+	if err := os.WriteFile(filepath.Join(confDir, "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	rewind := func(before string) {
+		t.Helper()
+		res, e := h.call("session/rewind", map[string]any{"at": map[string]any{"before": before}})
+		if e != nil || res["ok"] != true {
+			t.Fatalf("rewind before %s: %v %v", before, res, e)
+		}
+	}
+	h.turn("u1", "first question")
+	h.turn("u2", "BLOCKME second")
+	if !strings.Contains(fmt.Sprint(h.waitEvent("error")["message"]), "被 hook 拦下") {
+		t.Fatal("the blocked prompt should be reported")
+	}
+	h.turn("u3", "third question")
+	rewind("u2") // u2 没进对话，对话要退到 u3 之前
+	h.turn("u4", "fourth question")
+	if req := model.LastRequest(); !strings.Contains(req, "first question") || strings.Contains(req, "third question") || strings.Contains(req, "BLOCKME") {
+		t.Errorf("after rewinding before the blocked message the third exchange should be gone: %s", req)
+	}
+	h.turn("u5", "BLOCKME fifth")
+	rewind("u5") // 最后一条被拦的，对话里没东西可退
+	h.turn("u6", "sixth question")
+	if req := model.LastRequest(); !strings.Contains(req, "fourth question") || strings.Contains(req, "BLOCKME") {
+		t.Errorf("rewinding a lone blocked message should leave the conversation as it was: %s", req)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}

@@ -150,17 +150,19 @@ func (s *server) rewind(ctx context.Context, sess *potat.Session, params json.Ra
 			res["filesError"] = err.Error()
 			return
 		}
-		res["files"], res["insertions"], res["deletions"] = rep.Files, rep.Insertions, rep.Deletions
+		res["files"], res["insertions"], res["deletions"] = append([]string{}, rep.Files...), rep.Insertions, rep.Deletions // 没改过文件时也给空数组，App 的类型要求是数组
 	}
 	if p.DryRun {
 		revert(true)
 		return res, nil
 	}
-	if err := sess.Rewind(ctx, inputID); err != nil {
-		if errors.Is(err, potat.ErrUnknownInput) {
-			return map[string]any{"ok": false, "error": "这条消息在上次压缩之前，对话退不回去"}, nil
+	if inputID != "" { // 为空是这条和它之后的都没进对话，对话里没东西可退
+		if err := sess.Rewind(ctx, inputID); err != nil {
+			if errors.Is(err, potat.ErrUnknownInput) {
+				return map[string]any{"ok": false, "error": "这条消息在上次压缩之前，对话退不回去"}, nil
+			}
+			return map[string]any{"ok": false, "error": err.Error()}, nil
 		}
-		return map[string]any{"ok": false, "error": err.Error()}, nil
 	}
 	if err := s.uuids.cut(p.At.Before); err != nil {
 		return nil, err

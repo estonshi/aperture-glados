@@ -140,6 +140,10 @@ func (p *pump) handle(ev potat.Event) {
 		p.s.emit(ev)
 	case *potat.InputInjected:
 		p.read(d.InputIDs)
+	case *potat.InputDropped:
+		p.s.sendMu.Lock()   // 等 send 把对应关系记好
+		p.s.sendMu.Unlock() //nolint:staticcheck // 锁只当栅栏用，空的临界区是有意的
+		_ = p.uuids.drop(d.InputID)
 	case *potat.MessageDelta:
 		if d.Channel == "text" && d.Text != "" {
 			p.streamed[d.MessageID] = true

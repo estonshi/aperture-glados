@@ -17,8 +17,9 @@ type uuidMap struct {
 }
 
 type uuidEntry struct {
-	Input string `json:"input"`
-	UUID  string `json:"uuid"`
+	Input   string `json:"input"`
+	UUID    string `json:"uuid"`
+	Dropped bool   `json:"dropped,omitempty"` // 没进对话（比如被 UserPromptSubmit hook 拦下），回滚、分叉时对话里没有它
 }
 
 // loadUUIDs 读会话自己的对应表；fork 出来的新会话还没有，先沿用源会话的，复制过来的输入 id 不变。
@@ -47,7 +48,19 @@ func loadUUIDs(dir, sessionID, from string) (*uuidMap, error) {
 func (m *uuidMap) add(inputID, uuid string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries = append(m.entries, uuidEntry{inputID, uuid})
+	m.entries = append(m.entries, uuidEntry{Input: inputID, UUID: uuid})
+	return m.save()
+}
+
+// drop 记下这条输入没进对话。
+func (m *uuidMap) drop(inputID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.entries, func(e uuidEntry) bool { return e.Input == inputID })
+	if i < 0 {
+		return nil
+	}
+	m.entries[i].Dropped = true
 	return m.save()
 }
 
@@ -74,7 +87,8 @@ func (m *uuidMap) uuid(inputID string) (string, bool) {
 	return "", false
 }
 
-// find 找到这条消息的 input id，以及它和它之后发的所有消息的 uuid（回滚要连这些消息改的文件一起退）。
+// find 找到对话该截在哪条输入，以及这条消息和它之后发的所有消息的 uuid（回滚要连这些消息改的文件一起退）；
+// 这条没进对话就往后找第一条进了的，后面都没进时 inputID 为空，对话不用动。
 func (m *uuidMap) find(uuid string) (inputID string, from []string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -84,8 +98,11 @@ func (m *uuidMap) find(uuid string) (inputID string, from []string, ok bool) {
 	}
 	for _, e := range m.entries[i:] {
 		from = append(from, e.UUID)
+		if inputID == "" && !e.Dropped {
+			inputID = e.Input
+		}
 	}
-	return m.entries[i].Input, from, true
+	return inputID, from, true
 }
 
 // cut 丢掉这条消息和它之后的记录：对话退回去了，它们不会再出现。

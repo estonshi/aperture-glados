@@ -42,6 +42,12 @@ type InputAccepted struct {
 	QueueLen int    `json:"queue_len"`
 }
 
+// InputDropped 是输入没进对话就被丢掉，比如被 UserPromptSubmit hook 拦下。
+type InputDropped struct {
+	InputID string `json:"input_id"`
+	Reason  string `json:"reason"`
+}
+
 // InputInjected 是轮中插话被送进模型；协议 B 靠它发 message_read。
 type InputInjected struct {
 	InputIDs []string `json:"input_ids,omitempty"`
@@ -243,6 +249,8 @@ func fromPayload(p event.Payload) any {
 		return &InputAccepted{InputID: d.InputID, Mode: d.Mode, Text: d.Text, QueueLen: d.QueueLen}
 	case *event.InputInjected:
 		return &InputInjected{InputIDs: d.InputIDs}
+	case *event.InputDropped:
+		return &InputDropped{InputID: d.InputID, Reason: d.Reason}
 	case *event.TurnStarted:
 		return &TurnStarted{Trigger: d.Trigger, InputIDs: d.InputIDs}
 	case *event.TurnCompleted:
