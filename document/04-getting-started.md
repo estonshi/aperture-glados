@@ -11,14 +11,6 @@ glados --version
 
 只想编译不安装，用 `make build`，产物在 `bin/glados`。`make help` 能列出所有可用的目标。
 
-**如果不用 make、直接用 go 命令**，要先执行一次：
-
-```bash
-go env -w GOPRIVATE=github.com/estonshi
-```
-
-这一步不能省：GLaDOS 依赖的 potatOS `v0.5.0` 这个版本标签曾经被移动过，而 Go 的公共代理和校验库里缓存的还是旧内容。不设置的话，要么拉到旧代码，要么报 `SECURITY ERROR`。Makefile 已经替你设好了这个变量，但换了机器、在 CI 上直接调用 go 命令时，别忘了它。
-
 ## 2. 配置模型
 
 模型用三个环境变量配置，不管走哪种接口都是这三个：

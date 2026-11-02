@@ -121,7 +121,6 @@ jq -e '.is_error == false' result.json
 - **用 JSON 判断结果。** `--output-format json` 输出一个 `result` 对象：
   - 看 `is_error` 和 `subtype`（`success`、`error_max_turns`、`error_during_execution`）判断成败；
   - `result` 字段是最后一条回复。
-- **构建机上记得设置 `GOPRIVATE=github.com/estonshi`**，原因见[快速开始](04-getting-started.md#1-编译)。
 
 ## 八、已经在用 Claude Code
 
@@ -145,7 +144,6 @@ jq -e '.is_error == false' result.json
 
 | 现象 | 排查方向 |
 |---|---|
-| 拉依赖时报 `SECURITY ERROR`，或者编出来的程序行为不对 | 没有设置 `GOPRIVATE=github.com/estonshi` |
 | 报 `no base URL` 或 `no model` | 地址和模型都没有默认值，设置 `GLADOS_BASE_URL`、`GLADOS_MODEL`，或者用 `--base-url`、`--model` |
 | 模型说自己没法执行命令 | 没有加 `--enable-bash` |
 | 项目里的放行规则不生效 | 项目还没信任（无头模式和 serve 不会弹出信任确认），或者被拦截、「要问」规则压住了 |

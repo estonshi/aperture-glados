@@ -10,8 +10,6 @@ make build    # 编译到 bin/glados
 make help     # 列出所有目标
 ```
 
-Makefile 里已经设好了 `GOPRIVATE=github.com/estonshi`（potatOS v0.5.0 的版本标签移动过，必须直连拉取）。如果绕过 make 直接用 go 命令，先执行一次 `go env -w GOPRIVATE=github.com/estonshi`。
-
 - **Go 版本**：1.25 或更新。
 - **potatOS 版本**：固定在 `v0.5.0`。上游不会再发新版，就使用这个移动后的标签（commit `f393079`）。
 
