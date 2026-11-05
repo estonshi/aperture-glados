@@ -541,3 +541,35 @@ func TestRewindHookBlockedMessage(t *testing.T) {
 	h.call("session/close", map[string]any{})
 	<-h.done
 }
+
+// hook 的 systemMessage 转成 notice 发给 App，给模型的 additionalContext 不发。
+func TestHookSystemMessageNotice(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "ok"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	hook := filepath.Join(confDir, "notice.sh")
+	out := `{"systemMessage":"[guard] link a ticket","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"for the model only"}}`
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncat >/dev/null\necho '"+out+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` + hook + `"}]}]}}`
+	if err := os.WriteFile(filepath.Join(confDir, "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	h.call("initialize", map[string]any{"protocolVersion": 1})
+	if _, e := h.call("session/open", testOpen(work, confDir, srv.URL, nil)); e != nil {
+		t.Fatal(e)
+	}
+	h.turn("u1", "hello")
+	n := h.waitEvent("notice")
+	if n["text"] != "[guard] link a ticket" || !strings.HasPrefix(fmt.Sprint(n["source"]), "hook:") {
+		t.Fatalf("hook systemMessage should arrive as a notice: %v", n)
+	}
+	if req := model.LastRequest(); !strings.Contains(req, "for the model only") {
+		t.Errorf("additionalContext should still reach the model: %s", req)
+	}
+	h.call("session/close", map[string]any{})
+	<-h.done
+}

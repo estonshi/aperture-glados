@@ -175,6 +175,12 @@ type MCPServerChanged struct {
 	Tools  int    `json:"tools"`
 }
 
+// Notice 是内核给人看的提示；Source 以 hook: 开头的是 hook 的 systemMessage。
+type Notice struct {
+	Source string `json:"source"`
+	Text   string `json:"text"`
+}
+
 // ModelRetry 是调模型失败、等一会重试。
 type ModelRetry struct {
 	Attempt    int    `json:"attempt"`
@@ -285,6 +291,8 @@ func fromPayload(p event.Payload) any {
 		return &UsageUpdated{Step: fromUsage(d.StepUsage), Total: fromUsage(d.SessionTotal), Context: ContextInfo{UsedTokens: c.UsedTokens, WindowTokens: c.WindowTokens, ThresholdTokens: c.ThresholdTokens}}
 	case *event.CommandCompleted:
 		return &CommandCompleted{CommandID: d.CommandID, Name: d.Name, Text: d.Text, Data: d.Data, Error: d.Error}
+	case *event.Notice:
+		return &Notice{Source: d.Source, Text: d.Text}
 	case *event.ModelRetry:
 		return &ModelRetry{Attempt: d.Attempt, ErrorClass: d.Error.Class, Status: d.Error.Status, DelayMs: d.DelayMs}
 	case *event.ContextCompactionStarted:

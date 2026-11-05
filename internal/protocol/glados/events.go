@@ -98,6 +98,10 @@ func (p *pump) handle(ev potat.Event) {
 			p.retrying = false
 			p.s.emit(map[string]any{"type": "status", "text": ""})
 		}
+	case *potat.Notice:
+		if strings.HasPrefix(d.Source, "hook:") && d.Text != "" { // hook 的 systemMessage，App 在对话里单独画一行；内核自己的提示不转
+			p.s.emit(map[string]any{"type": "notice", "source": d.Source, "text": d.Text})
+		}
 	case *potat.ModelRetry:
 		p.retrying = true
 		p.s.emit(map[string]any{"type": "status", "text": retryNote(d)})
