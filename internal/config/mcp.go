@@ -186,8 +186,9 @@ func (c *Config) ManagedMCPFiles() []string {
 type claudeJSONDoc struct {
 	MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	Projects   map[string]struct {
-		Accepted   bool                       `json:"hasTrustDialogAccepted"`
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		Accepted    bool                       `json:"hasTrustDialogAccepted"`
+		MCPServers  map[string]json.RawMessage `json:"mcpServers"`
+		DisabledMCP []string                   `json:"disabledMcpServers"`
 	} `json:"projects"`
 }
 
@@ -197,6 +198,74 @@ func (c *Config) readClaudeJSON() claudeJSONDoc {
 		_ = json.Unmarshal(b, &doc) // 读不懂就当没有，CC 自己会报
 	}
 	return doc
+}
+
+// projectsFile 照 CC .claude.json 的 projects 段按项目根记状态，CC 的那份 glados 只读不写。
+func (c *Config) projectsFile() string { return filepath.Join(c.ConfigDir, "projects.json") }
+
+func (c *Config) readProjects() (map[string]map[string]json.RawMessage, error) {
+	doc := map[string]map[string]json.RawMessage{}
+	b, err := os.ReadFile(c.projectsFile())
+	if os.IsNotExist(err) {
+		return doc, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %v", c.projectsFile(), err)
+	}
+	return doc, nil
+}
+
+// DisabledMCP 是这个项目里手动停用的 MCP server：own 是 glados 记的，claude 是兼容时 CC 记的。
+func (c *Config) DisabledMCP() (own, claude []string) {
+	if doc, err := c.readProjects(); err == nil {
+		_ = json.Unmarshal(doc[c.ProjectRoot()]["disabledMcpServers"], &own) // 坏了当没停用，写的时候会报错而不是盖掉
+	}
+	if c.ClaudeCompat {
+		claude = c.readClaudeJSON().Projects[c.ProjectRoot()].DisabledMCP
+	}
+	return own, claude
+}
+
+// SetMCPDisabled 照 CC 的 disabledMcpServers 记下或去掉一个停用的 server，同一份文件里别的字段原样留着。
+func (c *Config) SetMCPDisabled(name string, off bool) error {
+	doc, err := c.readProjects()
+	if err != nil {
+		return err
+	}
+	root := c.ProjectRoot()
+	proj := doc[root]
+	if proj == nil {
+		proj = map[string]json.RawMessage{}
+	}
+	var list []string
+	_ = json.Unmarshal(proj["disabledMcpServers"], &list)
+	if slices.Contains(list, name) == off {
+		return nil
+	}
+	if off {
+		list = append(list, name)
+	} else {
+		list = slices.DeleteFunc(list, func(n string) bool { return n == name })
+	}
+	if proj["disabledMcpServers"], err = json.Marshal(list); err != nil {
+		return err
+	}
+	doc[root] = proj
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(c.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	tmp := c.projectsFile() + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.projectsFile())
 }
 
 // MCPCommand 是 stdio server 的命令和参数，公司策略的 serverCommand 按它比。

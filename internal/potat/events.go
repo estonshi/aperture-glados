@@ -168,7 +168,7 @@ type CommandCompleted struct {
 	Error     string          `json:"error,omitempty"`
 }
 
-// MCPServerChanged 是一个 MCP server 的连接状态变了：connecting / ready / failed / closed。
+// MCPServerChanged 是一个 MCP server 的连接状态变了：connecting / ready / failed / disabled / closed。
 type MCPServerChanged struct {
 	Server string `json:"server"`
 	State  string `json:"state"`

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -123,5 +124,52 @@ func TestEditMCPFile(t *testing.T) {
 	list, warnings := ParseMCPConfig(raw, "user", path)
 	if len(warnings) > 0 || len(list) != 1 || list[0].URL != "https://x/mcp" {
 		t.Errorf("re-read: %+v %v", list, warnings)
+	}
+}
+
+// 停用照 CC 按项目根记：别的项目和别的字段不动，兼容时也读出 CC 记的，坏文件报错而不是盖掉。
+func TestDisabledMCP(t *testing.T) {
+	cfg, home := fakeHome(t, true)
+	repo := filepath.Join(home, "repo")
+	file := filepath.Join(cfg.ConfigDir, "projects.json")
+	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"`+repo+`":{"other":1},"/elsewhere":{"disabledMcpServers":["x"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"projects":{"`+repo+`":{"disabledMcpServers":["from-cc"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name string
+		off  bool
+	}{{"a", true}, {"b", true}, {"a", true}, {"a", false}} {
+		if err := cfg.SetMCPDisabled(step.name, step.off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, claude := cfg.DisabledMCP()
+	if !slices.Equal(own, []string{"b"}) || !slices.Equal(claude, []string{"from-cc"}) {
+		t.Errorf("own %q claude %q", own, claude)
+	}
+	var doc map[string]map[string]any
+	raw, _ := os.ReadFile(file)
+	if err := json.Unmarshal(raw, &doc); err != nil || doc[repo]["other"] != 1.0 || doc["/elsewhere"]["disabledMcpServers"] == nil {
+		t.Errorf("other entries changed: %s", raw)
+	}
+	if st, _ := os.Stat(file); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode())
+	}
+	plain := *cfg
+	plain.ClaudeCompat = false
+	if _, claude := plain.DisabledMCP(); claude != nil {
+		t.Errorf("read Claude Code's list outside compat mode: %q", claude)
+	}
+	if err := os.WriteFile(file, []byte(`{bad`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetMCPDisabled("c", true); err == nil {
+		t.Error("a broken projects.json was overwritten")
 	}
 }

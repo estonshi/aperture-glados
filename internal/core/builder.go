@@ -96,7 +96,9 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		skillOpts = sk.options()
 	}
 	if len(mcpServers) > 0 {
-		exts = append(exts, mcp.New(mcpOptions(cfg, mcpServers))) // agent 级：子 agent 也能用（dev-docs/reminders.md 第 18 条）
+		ext := mcp.New(mcpOptions(cfg, mcpServers)) // agent 级：子 agent 也能用（dev-docs/reminders.md 第 18 条）
+		mcpSt.attach(ext)
+		exts = append(exts, ext)
 	}
 
 	opts := []kernel.Option{

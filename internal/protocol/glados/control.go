@@ -119,6 +119,34 @@ func (s *server) info(ctx context.Context, sess *potat.Session) (any, error) {
 	return out, nil
 }
 
+// mcpControl 的参数照 CC 的 mcp_reconnect / mcp_toggle；重连不等结果，连没连上用 session/info 查。
+func (s *server) mcpControl(method string, params json.RawMessage) (any, error) {
+	var p struct {
+		ServerName string `json:"serverName"`
+		Enabled    *bool  `json:"enabled"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if p.ServerName == "" || method == "session/mcpToggle" && p.Enabled == nil {
+		return nil, stdio.Errorf(stdio.CodeInvalidParams, "%s needs serverName%s", method, map[bool]string{true: " and enabled"}[method == "session/mcpToggle"])
+	}
+	var err error
+	if method == "session/mcpReconnect" {
+		err = s.ag.ReconnectMCP(p.ServerName)
+	} else {
+		err = s.ag.SetMCPEnabled(p.ServerName, *p.Enabled)
+	}
+	var refused potat.MCPRefusal
+	if errors.As(err, &refused) {
+		return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, nil
+}
+
 // rewind 照 App 的 RewindResult：自己把对话退好，不回 keepUpTo；文件退不了另写在 filesError，对话照样退。
 func (s *server) rewind(ctx context.Context, sess *potat.Session, params json.RawMessage) (any, error) {
 	var p struct {

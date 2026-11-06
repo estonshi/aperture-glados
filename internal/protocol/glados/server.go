@@ -103,6 +103,8 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		return s.sideQuestion(ctx, sess, params)
 	case "session/cancelSideQuestion":
 		return s.cancelSideQuestion()
+	case "session/mcpReconnect", "session/mcpToggle":
+		return s.mcpControl(method, params)
 	case "session/close":
 		s.shutdown()
 		close(s.done)

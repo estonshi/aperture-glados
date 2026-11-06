@@ -521,6 +521,15 @@ type MCPStatus = core.MCPStatus
 // MCP 是这个会话看到的各 MCP server 的状态。
 func (a *Agent) MCP(sess *Session) []MCPStatus { return a.ag.MCP(sess.s) }
 
+// MCPRefusal 是重连、启停被拒的原因（没有这个 server、被策略挡掉、已停用、要先登录）。
+type MCPRefusal = core.MCPRefusal
+
+// ReconnectMCP 让一个 MCP server 重连，不等结果。
+func (a *Agent) ReconnectMCP(name string) error { return a.ag.ReconnectMCP(name) }
+
+// SetMCPEnabled 启用或停用一个 MCP server，按项目记下。
+func (a *Agent) SetMCPEnabled(name string, on bool) error { return a.ag.SetMCPEnabled(name, on) }
+
 // MCPLogin 走浏览器给一个 MCP server 登录，token 存进配置目录。
 func MCPLogin(ctx context.Context, cfg *config.Config, s config.MCPServer) error {
 	return core.MCPLogin(ctx, cfg, s)

@@ -51,7 +51,14 @@ type mcpState struct {
 	order   []string
 	byNam   map[string]*MCPStatus
 	started atomic.Bool // 装配完了：之后要登录的连接等新 token，装配时不等，免得会话起不来
+	ext     *mcp.Extension
+	live    map[string]bool // 交给了 potatOS 的，只有这些能重连、启停
 }
+
+// MCPRefusal 是重连、启停被拒的原因，宿主按参数错误回给调用方；别的错误是写文件之类的意外。
+type MCPRefusal string
+
+func (r MCPRefusal) Error() string { return string(r) }
 
 func (s *mcpState) add(st MCPStatus) {
 	s.mu.Lock()
@@ -92,8 +99,9 @@ func (s *mcpState) set(name, status string, tools int) {
 
 // mcpSetup 算出这次要装的 server：公司策略、项目放行、传输方式都在这里过一遍，跳过的也记下状态（dev-docs/reminders.md 第 18 条）。
 func mcpSetup(cfg *config.Config, perms *permissions, tokens *tokenStore, plugins []config.MCPServer) ([]mcp.Server, *mcpState, []string) {
-	state := &mcpState{}
+	state := &mcpState{live: map[string]bool{}}
 	list, managed, warnings := mcpConfigs(cfg, perms.policy, plugins)
+	own, claude := cfg.DisabledMCP()
 	var servers []mcp.Server
 	for _, s := range list {
 		st := MCPStatus{Name: s.Name, Status: "pending", Scope: s.Scope, Type: s.Type, Where: s.URL}
@@ -111,11 +119,14 @@ func mcpSetup(cfg *config.Config, perms *permissions, tokens *tokenStore, plugin
 		}
 		if reason != "" {
 			st.Status, st.Reason = "disabled", reason
+		} else if st.Status == "pending" && (slices.Contains(own, s.Name) || slices.ContainsFunc(claude, func(n string) bool { return config.SanitizeMCPName(n) == s.Name })) {
+			st.Status = "disabled" // 手动停用的照样交给 potatOS，之后不用重启就能再打开
 		}
 		state.add(st)
-		if st.Status != "pending" {
+		if st.Reason != "" {
 			continue
 		}
+		state.live[s.Name] = true
 		servers = append(servers, mcpServer(cfg, s, tokens, state))
 	}
 	return servers, state, warnings
@@ -282,6 +293,92 @@ func (a *Agent) watchMCP() error {
 // MCP 是各 server 的状态；工具数和「连上了」按会话里注册了的工具算，装配时连上的没有事件。
 func (a *Agent) MCP(s *kernel.Session) []MCPStatus { return a.mcp.list(s) }
 
+// ReconnectMCP 照 CC 的 mcp_reconnect，但不等结果：/mcp 跑在会话自己的循环里，等状态事件会把自己卡住。
+func (a *Agent) ReconnectMCP(name string) error { return a.mcp.reconnect(config.SanitizeMCPName(name)) }
+
+// SetMCPEnabled 照 CC 的 mcp_toggle：停用撤掉工具并按项目记下，下次启动还停着。
+func (a *Agent) SetMCPEnabled(name string, on bool) error {
+	return a.mcp.toggle(a.cfg, config.SanitizeMCPName(name), on)
+}
+
+// attach 接上 potatOS 的扩展；记了停用的要在装上之前关掉，装的时候才不会去连。
+func (s *mcpState) attach(ext *mcp.Extension) {
+	s.mu.Lock()
+	s.ext = ext
+	var off []string
+	for name := range s.live {
+		if s.byNam[name].Status == "disabled" {
+			off = append(off, name)
+		}
+	}
+	s.mu.Unlock()
+	for _, name := range off {
+		_ = ext.SetEnabled(name, false) // 名字都是交给它的，不会报不认识
+	}
+}
+
+// usable 照 CC 的 mcp_reconnect 拒绝装配时就挡掉的 server：公司策略、项目里禁用的、不支持的传输。
+func (s *mcpState) usable(name string) (*mcp.Extension, MCPStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.byNam[name]
+	switch {
+	case st == nil:
+		return nil, MCPStatus{}, MCPRefusal(fmt.Sprintf("no MCP server named %q", name))
+	case !s.live[name] || s.ext == nil:
+		return nil, *st, MCPRefusal(fmt.Sprintf("MCP server %q is unavailable: %s", name, st.Reason))
+	}
+	return s.ext, *st, nil
+}
+
+// force 直接改状态：停用的 set 不认，免得断线的事件晚到把它盖掉。
+func (s *mcpState) force(name, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.byNam[name]; st != nil {
+		st.Status, st.Tools = status, 0
+	}
+}
+
+func (s *mcpState) reconnect(name string) error {
+	ext, st, err := s.usable(name)
+	switch {
+	case err != nil:
+		return err
+	case st.Status == "disabled":
+		return MCPRefusal(fmt.Sprintf("MCP server %q is disabled; enable it first", name))
+	case st.Status == "needs-auth": // 连接卡在等新 token，重连叫不醒它
+		return MCPRefusal(fmt.Sprintf("MCP server %q needs authentication; run /mcp login %s", name, name))
+	}
+	if err := ext.Reconnect(name); err != nil {
+		return err
+	}
+	s.force(name, "pending")
+	return nil
+}
+
+// toggle 先落盘再启停，记不下就不动；CC 记的停用 glados 只读改不了，启用时照实拒绝。
+func (s *mcpState) toggle(cfg *config.Config, name string, on bool) error {
+	ext, st, err := s.usable(name)
+	if err != nil {
+		return err
+	}
+	if _, claude := cfg.DisabledMCP(); on && slices.ContainsFunc(claude, func(n string) bool { return config.SanitizeMCPName(n) == name }) {
+		return MCPRefusal(fmt.Sprintf("MCP server %q is disabled in Claude Code for this project; enable it there", name))
+	}
+	if err := cfg.SetMCPDisabled(name, !on); err != nil {
+		return err
+	}
+	if on == (st.Status != "disabled") {
+		return nil
+	}
+	if err := ext.SetEnabled(name, on); err != nil {
+		return err
+	}
+	s.force(name, map[bool]string{true: "pending", false: "disabled"}[on])
+	return nil
+}
+
 func (state *mcpState) list(s *kernel.Session) []MCPStatus {
 	counts := map[string]int{}
 	if s != nil {
@@ -347,7 +444,7 @@ func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) {
 
 // mcpCommand 是 /mcp：列出各 server 的状态；/mcp login <名字> 照 CC 在这里开浏览器登录，登好后连接自己带上新 token。
 func mcpCommand(cfg *config.Config, state *mcpState) kernel.Command {
-	return kernel.Command{Name: "mcp", Description: "Show MCP servers, or sign in to one", ArgHint: "[login <server>]", Busy: kernel.RunNow,
+	return kernel.Command{Name: "mcp", Description: "Show MCP servers, sign in to one, reconnect it, or turn it on or off", ArgHint: "[login|reconnect|enable|disable <server>]", Busy: kernel.RunNow,
 		Run: func(ctx context.Context, cc *kernel.CommandContext) (kernel.CommandResult, error) {
 			if name, ok := strings.CutPrefix(strings.TrimSpace(cc.Args()), "login"); ok && strings.TrimSpace(name) != "" {
 				name = strings.TrimSpace(name)
@@ -360,6 +457,21 @@ func mcpCommand(cfg *config.Config, state *mcpState) kernel.Command {
 					return kernel.CommandResult{}, fmt.Errorf("couldn't complete authentication for %q: %w", s.Name, err)
 				}
 				return kernel.CommandResult{Text: "Authenticated with " + s.Name + "."}, nil
+			}
+			if sub, name, _ := strings.Cut(strings.TrimSpace(cc.Args()), " "); strings.TrimSpace(name) != "" {
+				name = config.SanitizeMCPName(strings.TrimSpace(name))
+				switch sub {
+				case "reconnect":
+					if err := state.reconnect(name); err != nil {
+						return kernel.CommandResult{}, err
+					}
+					return kernel.CommandResult{Text: "Reconnecting to " + name + "… Run /mcp to see how it went."}, nil
+				case "enable", "disable":
+					if err := state.toggle(cfg, name, sub == "enable"); err != nil {
+						return kernel.CommandResult{}, err
+					}
+					return kernel.CommandResult{Text: map[string]string{"enable": "Enabled ", "disable": "Disabled "}[sub] + name + "."}, nil
+				}
 			}
 			list := state.list(cc.Session())
 			if len(list) == 0 {

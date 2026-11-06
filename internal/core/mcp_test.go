@@ -3,15 +3,18 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/estonshi/aperture-potatos/ext/mcp"
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/provider"
 	"github.com/estonshi/aperture-potatos/provider/providertest"
@@ -250,5 +253,90 @@ func TestNoHooks(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if _, err := os.Stat(mark); err == nil {
 		t.Error("a SessionStart hook ran with NoHooks")
+	}
+}
+
+func hasMCPTools(sess *kernel.Session, name string) bool {
+	for _, t := range sess.Tools() {
+		if strings.HasPrefix(t.Name, "mcp__"+name+"__") {
+			return true
+		}
+	}
+	return false
+}
+
+func waitMCP(t *testing.T, ag *Agent, sess *kernel.Session, name, status string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for statusOf(ag, sess, name).Status != status && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st := statusOf(ag, sess, name); st.Status != status {
+		t.Fatalf("%s: %+v, want %s", name, st, status)
+	}
+}
+
+// 停用撤掉工具、按项目记下，重启后还停着也不去连；启用后连回来；重连和启停照 CC 拒绝停用的、策略挡掉的和没有的。
+func TestMCPToggle(t *testing.T) {
+	srv := fakeMCP(t, "")
+	cfg := testConfig(t)
+	mcpConfig(t, cfg, `"lo":{"type":"http","url":"`+srv.URL+`/mcp"},"blocked":{"type":"http","url":"`+srv.URL+`/mcp"}`)
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	if err := os.WriteFile(managed, []byte(`{"deniedMcpServers":[{"serverName":"blocked"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PolicyPaths = []string{managed}
+	ag, sess := buildMCP(t, cfg, providertest.NewScriptProvider(provider.APIAnthropicMessages))
+	waitMCP(t, ag, sess, "lo", "connected")
+	if err := ag.SetMCPEnabled("lo", false); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(ag, sess, "lo"); st.Status != "disabled" || hasMCPTools(sess, "lo") {
+		t.Errorf("after disable: %+v, tools left %v", st, hasMCPTools(sess, "lo"))
+	}
+	if own, _ := cfg.DisabledMCP(); !slices.Equal(own, []string{"lo"}) {
+		t.Errorf("recorded %q", own)
+	}
+	for what, err := range map[string]error{
+		"reconnect disabled": ag.ReconnectMCP("lo"),
+		"reconnect blocked":  ag.ReconnectMCP("blocked"),
+		"enable blocked":     ag.SetMCPEnabled("blocked", true),
+		"enable unknown":     ag.SetMCPEnabled("nope", true),
+	} {
+		if r := MCPRefusal(""); !errors.As(err, &r) {
+			t.Errorf("%s: %v, want a refusal", what, err)
+		}
+	}
+
+	ag2, sess2 := buildMCP(t, cfg, providertest.NewScriptProvider(provider.APIAnthropicMessages))
+	time.Sleep(500 * time.Millisecond)
+	if st := statusOf(ag2, sess2, "lo"); st.Status != "disabled" || hasMCPTools(sess2, "lo") {
+		t.Fatalf("after restart: %+v, tools %v", st, hasMCPTools(sess2, "lo"))
+	}
+	if err := ag2.SetMCPEnabled("lo", true); err != nil {
+		t.Fatal(err)
+	}
+	waitMCP(t, ag2, sess2, "lo", "connected")
+	if own, _ := cfg.DisabledMCP(); len(own) != 0 {
+		t.Errorf("still recorded %q", own)
+	}
+	if err := ag2.ReconnectMCP("lo"); err != nil {
+		t.Fatal(err)
+	}
+	waitMCP(t, ag2, sess2, "lo", "connected")
+}
+
+// 兼容时 CC 自己记的停用，glados 改不了 CC 的文件，启用照实拒绝。
+func TestMCPEnableClaudeDisabled(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.ClaudeCompat, cfg.Home = true, t.TempDir()
+	doc := `{"projects":{"` + cfg.ProjectRoot() + `":{"disabledMcpServers":["lo"]}}}`
+	if err := os.WriteFile(filepath.Join(cfg.Home, ".claude.json"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &mcpState{live: map[string]bool{"lo": true}, ext: mcp.New(mcp.Options{})}
+	st.add(MCPStatus{Name: "lo", Status: "disabled"})
+	if err := st.toggle(cfg, "lo", true); !errors.As(err, new(MCPRefusal)) || !strings.Contains(err.Error(), "Claude Code") {
+		t.Errorf("enable: %v", err)
 	}
 }

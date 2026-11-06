@@ -192,7 +192,7 @@ func (p *pump) handle(ev potat.Event) {
 		p.s.mu.Lock()
 		sess := p.s.sess
 		p.s.mu.Unlock()
-		if d.State == "ready" && sess != nil {
+		if (d.State == "ready" || d.State == "disabled") && sess != nil { // 停用时它的 prompt 命令撤掉了
 			p.s.emitCommands(sess)
 		}
 	case *potat.Error:

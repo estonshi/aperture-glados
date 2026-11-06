@@ -157,6 +157,7 @@ glados mcp remove db
   ```
 
   对话里也可以用 `/mcp login <服务名>`。登录后，正在运行的会话重连时会自动用上新的凭据。配置里已经写了 `headers.Authorization` 的服务不走 OAuth。
+- **重连和停用**：对话里用 `/mcp reconnect <服务名>` 立刻重连（不用等自动重试），用 `/mcp disable <服务名>` / `/mcp enable <服务名>` 停用或启用。停用后它的工具和命令都会撤掉，并且和 Claude Code 一样按项目记在 `<配置目录>/projects.json` 的 `disabledMcpServers` 里，下次启动还是停用。兼容模式下 Claude Code 自己停用的服务也算停用，但要回 Claude Code 里启用。被公司策略禁止、项目里没放行的服务不能重连或启用。
 - **审批**：`default` 模式下使用 MCP 工具需要确认。想放行某个服务的全部工具，在放行规则里写 `mcp__<服务名>`。
 - **子 agent 也能用**：MCP 服务对整个 agent 生效，子 agent 也能调用。工具数量多的时候按需搜索加载，不会一次全部塞进上下文。
 
