@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 )
 
@@ -45,7 +44,7 @@ type SkillDir struct {
 func (c *Config) SkillDirs() []SkillDir {
 	var out []SkillDir
 	if c.ClaudeCompat {
-		if d := managedClaudeDir(runtime.GOOS); d != "" {
+		if d := c.ManagedClaude; d != "" {
 			out = append(out, SkillDir{filepath.Join(d, ".claude", "skills"), "policySettings", false})
 		}
 	}
@@ -89,7 +88,7 @@ func (c *Config) ProjectRoot() string {
 
 // ManagedClaudeMD 是公司托管给 Claude Code 的 CLAUDE.md，只在兼容时读。
 func (c *Config) ManagedClaudeMD() string {
-	d := managedClaudeDir(runtime.GOOS)
+	d := c.ManagedClaude
 	if !c.ClaudeCompat || d == "" {
 		return ""
 	}

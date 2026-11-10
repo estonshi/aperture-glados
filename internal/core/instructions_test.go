@@ -68,6 +68,7 @@ func TestInstructionFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.Trusted = trusted
+		cfg.ManagedClaude = "" // 不读本机公司托管的 CLAUDE.md
 		return cfg
 	}
 

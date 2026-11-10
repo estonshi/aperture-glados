@@ -39,6 +39,7 @@ type Config struct {
 	PluginDirs     []string    // --plugin-dir 和 App 的 pluginPaths：不看 enabledPlugins，同名时压过装好的
 	Subagents      []SubagentSpec
 	PolicyPaths    []string // 公司托管设置的位置；只由 Load 按平台和 --claude-code-policy 填（§6.7），测试置空
+	ManagedClaude  string   // 公司托管给 Claude Code 的目录（CLAUDE.md、skills、managed-mcp.json），只在兼容时读；Load 按平台填，测试置空
 	PermissionMode string   // default / acceptEdits / plan / bypassPermissions / rules，由 perm 校验
 	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
 	DenyRules      []string // CLI 的 --disallowedTools
@@ -132,6 +133,7 @@ func Load(f Flags, getenv func(string) string) (*Config, error) {
 		cfg.ConfigDir = filepath.Join(home, ".config", "glados")
 	}
 	cfg.PolicyPaths = PolicyPaths(runtime.GOOS, home, f.ClaudeCodePolicy)
+	cfg.ManagedClaude = managedClaudeDir(runtime.GOOS)
 	cfg.ClaudeCompat, cfg.Home = f.ClaudeCodePolicy, home
 	cfg.ClaudeDir = getenv("CLAUDE_CONFIG_DIR")
 	if cfg.claudeDirSet = cfg.ClaudeDir != ""; !cfg.claudeDirSet {

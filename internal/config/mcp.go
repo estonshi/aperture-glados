@@ -177,7 +177,7 @@ func (c *Config) ManagedMCPFiles() []string {
 	case "windows":
 		out = []string{`C:\Program Files\GLaDOS\managed-mcp.json`}
 	}
-	if d := managedClaudeDir(runtime.GOOS); c.ClaudeCompat && d != "" {
+	if d := c.ManagedClaude; c.ClaudeCompat && d != "" {
 		out = append(out, filepath.Join(d, "managed-mcp.json"))
 	}
 	return out
