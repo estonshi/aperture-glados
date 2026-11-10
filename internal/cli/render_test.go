@@ -11,7 +11,7 @@ import (
 
 func TestRenderer(t *testing.T) {
 	var out bytes.Buffer
-	r := newRenderer(&out)
+	r := newRenderer(&out, t.TempDir())
 	ev := func(d any) { r.handle(potat.Event{Data: d}) }
 	delta := func(s string) { ev(&potat.MessageDelta{MessageID: "m1", BlockIndex: 0, Channel: "text", Text: s}) }
 

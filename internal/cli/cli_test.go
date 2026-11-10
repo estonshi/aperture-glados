@@ -109,7 +109,7 @@ func TestReadEditExplain(t *testing.T) {
 	term := &fakeTerminal{lines: make(chan string, 1)}
 	out := &screen{}
 	code := make(chan int, 1)
-	go func() { code <- repl(ctx, cfg, Options{}, term, out, out) }()
+	go func() { code <- repl(ctx, cfg, Options{}, term, out, out, nil) }()
 	term.lines <- "change hello to world in a.txt"
 	waitPrompt(t, term, "Choose 1-4: ")
 	term.lines <- "2" // 本会话内总是允许
@@ -121,15 +121,18 @@ func TestReadEditExplain(t *testing.T) {
 	if b, _ := os.ReadFile(file); string(b) != "world\n" {
 		t.Fatalf("file is %q; screen:\n%s", b, out.String())
 	}
-	for _, want := range []string{"⏺ Read(a.txt)", "Allow Edit(a.txt)?", "⏺ I changed hello to world in a.txt."} {
+	for _, want := range []string{"⏺ Read(a.txt)", "Allow Edit(a.txt)?\n" + red + "  1 - hello" + reset + "\n" + green + "  1 + world" + reset + "\n", "⏺ I changed hello to world in a.txt."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("screen lacks %q:\n%s", want, out.String())
 		}
 	}
+	if !strings.Contains(out.String(), "Updated a.txt with 1 addition and 1 removal") || strings.Count(out.String(), "+ world") != 1 {
+		t.Errorf("an approved edit shows the counts, not the diff again:\n%s", out.String()) // 审批时看过 diff 了
+	}
 
 	term2 := &fakeTerminal{lines: make(chan string, 1)}
 	out2 := &screen{}
-	go func() { code <- repl(ctx, cfg, Options{Continue: true}, term2, out2, out2) }()
+	go func() { code <- repl(ctx, cfg, Options{Continue: true}, term2, out2, out2, nil) }()
 	out2.waitFor(t, "⏺ I changed hello to world in a.txt.", 1) // 恢复时把以前的对话画出来
 	term2.lines <- "do it once more"
 	out2.waitFor(t, "Done again.", 1)
@@ -139,6 +142,12 @@ func TestReadEditExplain(t *testing.T) {
 	}
 	if strings.Contains(out2.String(), "Allow ") {
 		t.Errorf("the always-allow rule was not restored:\n%s", out2.String())
+	}
+	if !strings.Contains(out2.String(), "Updated a.txt with 1 addition and 1 removal\n"+red+"      1 - world"+reset+"\n"+green+"      1 + again"+reset) {
+		t.Errorf("an edit nobody approved shows its diff in the result:\n%s", out2.String())
+	}
+	if n := strings.Count(out2.String(), "Updated a.txt with 1 addition and 1 removal"); n != 2 {
+		t.Errorf("the replayed history shows the earlier edit's counts too, got %d:\n%s", n, out2.String())
 	}
 	if b, _ := os.ReadFile(file); string(b) != "again\n" {
 		t.Errorf("file is %q; screen:\n%s", b, out2.String())
@@ -240,7 +249,7 @@ func TestTrustPrompt(t *testing.T) {
 		term := &fakeTerminal{lines: make(chan string, 1)}
 		out := &screen{}
 		code := make(chan int, 1)
-		go func() { code <- repl(ctx, cfg, Options{}, term, out, out) }()
+		go func() { code <- repl(ctx, cfg, Options{}, term, out, out, nil) }()
 		waitPrompt(t, term, "Choose 1-2: ")
 		term.lines <- answer
 		if answer == "1" {
@@ -301,7 +310,7 @@ func TestProjectMCPPrompt(t *testing.T) {
 		term := &fakeTerminal{lines: make(chan string, 1)}
 		out := &screen{}
 		code := make(chan int, 1)
-		go func() { code <- repl(ctx, cfg, Options{}, term, out, out) }()
+		go func() { code <- repl(ctx, cfg, Options{}, term, out, out, nil) }()
 		if i == 0 {
 			waitPrompt(t, term, "Choose 1-3: ")
 			term.lines <- "3"
