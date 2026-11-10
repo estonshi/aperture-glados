@@ -3,6 +3,7 @@ package perm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -44,6 +45,12 @@ func TestBrokerDecisions(t *testing.T) {
 			<-ctx.Done()
 			return Answer{}, ctx.Err()
 		}}, req("Write", `{}`), kernel.VerdictDeny, "in time"},
+		{"negative timeout sets no deadline", &Broker{Timeout: -1, Ask: func(ctx context.Context, q Question) (Answer, error) {
+			if _, ok := ctx.Deadline(); ok {
+				return Answer{}, errors.New("has a deadline")
+			}
+			return Answer{Option: "allow_once"}, nil
+		}}, req("Write", `{}`), kernel.VerdictApprove, ""},
 	}
 	for _, c := range cases {
 		d, err := c.b.Approve(ctx, c.req)

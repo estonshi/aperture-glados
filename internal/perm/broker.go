@@ -50,7 +50,7 @@ const defaultTimeout = 5 * time.Minute
 // Broker 是挂给内核的审批者：超时、ctx、panic 防护、「始终允许」都在这里，问人交给 Ask（dev-docs/06-permissions.md §6.3–6.5）。
 type Broker struct {
 	Ask         func(ctx context.Context, q Question) (Answer, error)
-	Timeout     time.Duration
+	Timeout     time.Duration // 0 用 5 分钟，负数一直等
 	Modes       *Modes
 	Base        Base
 	SessionsDir string                                 // 「始终允许」的规则串存在 <sessions_dir>/<id>.allow.json
@@ -139,10 +139,13 @@ func (b *Broker) Approve(ctx context.Context, req kernel.ApprovalRequest) (dec k
 	}
 	q := b.question(req)
 	timeout := b.Timeout
-	if timeout <= 0 {
+	if timeout == 0 {
 		timeout = defaultTimeout
 	}
-	actx, cancel := context.WithTimeout(ctx, timeout)
+	actx, cancel := context.WithCancel(ctx)
+	if timeout > 0 {
+		actx, cancel = context.WithTimeout(ctx, timeout)
+	}
 	defer cancel()
 	type result struct {
 		a   Answer

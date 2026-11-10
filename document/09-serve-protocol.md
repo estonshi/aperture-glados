@@ -97,7 +97,7 @@ GLaDOS 通过 `event` 通知推送事件，`params` 就是一个事件对象：
   - `side_event`：带 `live` 编号的旁路提问里产生的工具卡片，结构是 `{rid, event}`；
   - `notice`：结构化通知，比如公司公告；
   - `anomaly`：模型的输出疑似在重复。
-- **审批**：收到 `permission_request` 后，把它挂到 `toolCallId` 对应的工具卡片上去问用户，再调用 `session/respondPermission` 回答。5 分钟内没有回答，按拒绝处理。
+- **审批**：收到 `permission_request` 后，把它挂到 `toolCallId` 对应的工具卡片上去问用户，再调用 `session/respondPermission` 回答。5 分钟内没有回答，按拒绝处理；时长由 `GLADOS_APPROVAL_TIMEOUT_MS` 决定，`0` 表示一直等。
 - **原生事件**：`initialize` 时开启了 `rawEvents`，还会额外收到 `potatos/event` 通知，内容是内核的原生事件，供调试使用。
 
 ## 错误码

@@ -67,6 +67,7 @@ GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；
 | `GLADOS_MODEL_MINI` / `_STANDARD` / `_GRAND` / `_TITAN` | 模型分档，见下文 |
 | `GLADOS_CONFIG_DIR` | 配置目录 |
 | `CLAUDE_CONFIG_DIR` | 兼容模式下 Claude Code 配置的位置（默认 `~/.claude`） |
+| `GLADOS_APPROVAL_TIMEOUT_MS` | 审批和提问等人回答的时长，单位毫秒，不设为 5 分钟，`0` 表示一直等；也可以写在 settings 的 `env` 里 |
 
 接口类型不由环境变量决定，用 `--api` 选择，默认 `anthropic.messages`。命令行的 `--model`、`--base-url` 会覆盖对应的环境变量。
 

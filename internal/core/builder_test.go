@@ -198,3 +198,15 @@ func toolCallSteps(id, name, input string) []providertest.Step {
 		{Event: provider.StreamEvent{Kind: provider.SEEnd, Message: scriptMessage(provider.StopToolUse, message.Content{b}), Stop: &provider.Stop{Reason: provider.StopToolUse, Raw: "tool_use"}, Usage: &scriptUsage}},
 	}
 }
+
+func TestApprovalTimeout(t *testing.T) {
+	for _, c := range []struct {
+		val  string
+		want time.Duration
+	}{{"", 0}, {"0", -1}, {"90000", 90 * time.Second}, {" 1500 ", 1500 * time.Millisecond}, {"5m", 0}, {"-3", 0}} {
+		t.Setenv("GLADOS_APPROVAL_TIMEOUT_MS", c.val)
+		if got := approvalTimeout(); got != c.want {
+			t.Errorf("%q: got %v, want %v", c.val, got, c.want)
+		}
+	}
+}

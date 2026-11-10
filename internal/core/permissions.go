@@ -8,7 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/provider"
@@ -79,7 +82,7 @@ func newPermissions(cfg *config.Config, pluginHooks []perm.HookSource) (*permiss
 	modes := perm.NewModes()
 	modes.Roots = append([]string{cfg.Workdir}, cfg.ExtraDirs...)
 	modes.DisableBypass = policy.DisableBypass
-	broker := &perm.Broker{Modes: modes, Base: base, SessionsDir: cfg.SessionsDir(), ManagedOnly: policy.ManagedRulesOnly}
+	broker := &perm.Broker{Modes: modes, Base: base, SessionsDir: cfg.SessionsDir(), ManagedOnly: policy.ManagedRulesOnly, Timeout: approvalTimeout()}
 
 	rules, warnings := policy.ApprovalRules(base)
 	for _, w := range warnings {
@@ -218,4 +221,20 @@ func repoSupplied(cfg *config.Config, path string) bool {
 		return true
 	}
 	return exec.Command("git", "-C", cfg.RepoRoot, "ls-files", "--error-unmatch", "--", path).Run() == nil
+}
+
+// approvalTimeout 在 settings 的 env 设进环境之后读，所以 settings.json 里也能配；0 照 CC 一直等。
+func approvalTimeout() time.Duration {
+	v, ok := os.LookupEnv("GLADOS_APPROVAL_TIMEOUT_MS")
+	ms, err := strconv.Atoi(strings.TrimSpace(v))
+	switch {
+	case !ok || v == "":
+		return 0
+	case err != nil || ms < 0:
+		fmt.Fprintf(os.Stderr, "glados: ignoring GLADOS_APPROVAL_TIMEOUT_MS=%q, it is not a number of milliseconds\n", v)
+		return 0
+	case ms == 0:
+		return -1
+	}
+	return time.Duration(ms) * time.Millisecond
 }
