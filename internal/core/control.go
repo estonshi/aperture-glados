@@ -10,6 +10,7 @@ import (
 
 	"github.com/estonshi/aperture-potatos/event"
 	"github.com/estonshi/aperture-potatos/kernel"
+	"github.com/estonshi/aperture-potatos/message"
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/tools/compat"
@@ -48,6 +49,7 @@ type SideAsk struct {
 	APIKey   string
 	API      string            // 别家档的协议，空就跟主会话一样
 	OnEvent  func(event.Event) // 不空时交出旁路自己的事件，App 小窗要边跑边画工具卡
+	Images   []*message.ImageBlock
 }
 
 const sideChat = "btw"
@@ -112,7 +114,11 @@ func (a *Agent) SideQuestion(ctx context.Context, sess *kernel.Session, q SideAs
 			sub.Unsubscribe()
 		}()
 	}
-	rcpt, err := side.Send(kernel.Text(sideChatNote + q.Question))
+	in := kernel.Text(sideChatNote + q.Question)
+	for _, img := range q.Images {
+		in.Parts = append(in.Parts, img)
+	}
+	rcpt, err := side.Send(in)
 	if err != nil {
 		return "", err
 	}

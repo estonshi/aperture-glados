@@ -410,11 +410,15 @@ type SideAsk struct {
 	APIKey   string
 	API      string
 	OnEvent  func(Event) // 不空时交出旁路自己的事件
+	Images   []Image
 }
 
 // SideQuestion 带着主会话的上下文问一句，回答不进主对话。
 func (a *Agent) SideQuestion(ctx context.Context, sess *Session, q SideAsk) (string, error) {
 	ask := core.SideAsk{Question: q.Question, Fresh: q.Fresh, Model: q.Model, Effort: q.Effort, BaseURL: q.BaseURL, APIKey: q.APIKey, API: q.API}
+	for _, img := range q.Images {
+		ask.Images = append(ask.Images, &message.ImageBlock{MediaType: img.MediaType, Data: img.Data})
+	}
 	if q.OnEvent != nil {
 		ask.OnEvent = func(ev event.Event) { q.OnEvent(fromEvent(ev)) }
 	}

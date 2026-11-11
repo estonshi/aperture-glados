@@ -2,6 +2,7 @@ package glados
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -256,7 +257,11 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 		Question string            `json:"question"`
 		History  []json.RawMessage `json:"history"`
 		Live     string            `json:"live"` // App 给这一问的编号，给了就把旁路的工具卡带着它推过去
-		Pick     *struct {
+		Images   []struct {
+			MimeType string `json:"mimeType"`
+			Data     string `json:"data"`
+		} `json:"images"`
+		Pick *struct {
 			Model    string `json:"model"`
 			Effort   string `json:"effort"`
 			Provider *struct {
@@ -270,6 +275,13 @@ func (s *server) sideQuestion(ctx context.Context, sess *potat.Session, params j
 		return nil, err
 	}
 	ask := potat.SideAsk{Question: p.Question, Fresh: len(p.History) == 0} // 没带 history 是新开的旁路面板；带了就接着用存着的旁路会话，它自己记得以前的问答
+	for i, img := range p.Images {
+		data, err := base64.StdEncoding.DecodeString(img.Data)
+		if err != nil {
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "image %d is not base64: %v", i, err)
+		}
+		ask.Images = append(ask.Images, potat.Image{MediaType: img.MimeType, Data: data})
+	}
 	if pk := p.Pick; pk != nil {
 		ask.Model, ask.Effort = pk.Model, pk.Effort
 		if pk.Provider != nil {
