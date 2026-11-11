@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="glados.svg" alt="GLaDOS" width="480">
+</p>
+
 # GLaDOS
 
 GLaDOS 是一个由 [potatOS](https://github.com/estonshi/aperture-potatos) 驱动的 AI agent，用 Go 编写。名字来自游戏《传送门》：GLaDOS 是光圈科技（Aperture Science）实验室的主控 AI，potatOS 则是《传送门 2》里她被装进土豆电池后只剩核心的样子。
