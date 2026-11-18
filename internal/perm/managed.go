@@ -52,6 +52,7 @@ type settings struct {
 		AdditionalDirectories        []string `json:"additionalDirectories"`
 		DisableBypassPermissionsMode string   `json:"disableBypassPermissionsMode"`
 	} `json:"permissions"`
+	Agent                           string                       `json:"agent"`                        // 整个会话用的主 agent 名字（dev-docs/17-main-agent.md）
 	DisableBypassPermissionsMode    string                       `json:"disableBypassPermissionsMode"` // 老位置，两处都认
 	AllowManagedPermissionRulesOnly bool                         `json:"allowManagedPermissionRulesOnly"`
 	AllowManagedHooksOnly           bool                         `json:"allowManagedHooksOnly"`

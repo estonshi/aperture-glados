@@ -157,6 +157,50 @@ func TestReadEditExplain(t *testing.T) {
 	}
 }
 
+// 指定主 agent 时启动标题带 @名字；--continue 不带 --agent 也按会话标签恢复同一个主 agent。
+func TestMainAgentBannerAndContinue(t *testing.T) {
+	model := &fakemodel.Model{Replies: []fakemodel.Reply{{Text: "first answer"}, {Text: "second answer"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	cfg := testConfig(t, srv.URL, work, confDir)
+	cfg.Model.Name, cfg.Agent = "claude-opus-5-5", "Explore"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	code := make(chan int, 1)
+	term := &fakeTerminal{lines: make(chan string, 1)}
+	out := &screen{}
+	go func() { code <- repl(ctx, cfg, Options{}, term, out, out, nil) }()
+	out.waitFor(t, "GLaDOS · @Explore", 1)
+	term.lines <- "look around"
+	out.waitFor(t, "first answer", 1)
+	close(term.lines)
+	if c := <-code; c != 0 {
+		t.Fatalf("exit code %d; screen:\n%s", c, out.String())
+	}
+	if req := model.LastRequest(); strings.Contains(req, `"name":"Write"`) || !strings.Contains(req, `"name":"Read"`) {
+		t.Errorf("Explore's tools were not applied: %s", req)
+	}
+
+	// 第二个进程：--continue，命令行没给 agent，按上一轮会话的标签装配。
+	resumed := *cfg
+	resumed.Agent = ""
+	term2 := &fakeTerminal{lines: make(chan string, 1)}
+	out2 := &screen{}
+	go func() { code <- repl(ctx, &resumed, Options{Continue: true}, term2, out2, out2, nil) }()
+	out2.waitFor(t, "GLaDOS · @Explore", 1)
+	term2.lines <- "again"
+	out2.waitFor(t, "second answer", 1)
+	close(term2.lines)
+	if c := <-code; c != 0 {
+		t.Fatalf("exit code %d; screen:\n%s", c, out2.String())
+	}
+	if req := model.LastRequest(); strings.Contains(req, `"name":"Write"`) || !strings.Contains(req, "first answer") {
+		t.Errorf("the resumed session lost its agent or its history: %s", req)
+	}
+}
+
 func waitPrompt(t *testing.T, term *fakeTerminal, p string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

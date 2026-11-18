@@ -25,7 +25,14 @@ type Config struct {
 	Model        ModelConfig
 	SystemPrompt string // 宿主给的替换提示词；空表示用 glados 自己的（dev-docs/04-core.md §4.3）
 	SessionID    string // --session-id：第一个新建的会话用这个 id
+	Agent        string // 指定的主 agent（--agent / session/open 的 agent）；空表示按 settings 或会话标签
 	EnableBash   bool   // 独立 CLI 默认关，没有沙箱前 Bash 能碰到整台机器（dev-docs/05-tools.md §5.3）
+
+	// ResumeSessionID 是要恢复（或分叉）的会话：没显式指定主 agent 时按它的 agent 标签 Derive（dev-docs/17-main-agent.md）。
+	ResumeSessionID string
+
+	// NoMainAgent 让只看配置的装配（glados mcp list）不套主 agent：它不需要 agent 的提示词和工具，也不该因为 settings 里的 agent 写错就失败。
+	NoMainAgent bool
 
 	ExtraDirs      []string // --add-dir：文件工具也能碰的额外目录，绝对路径
 	ClaudeCompat   bool     // --claude-code-policy：除了公司策略，也完整读 Claude Code 的配置（dev-docs/reminders.md 第 17 条）
@@ -72,7 +79,9 @@ type Flags struct {
 	Model     string
 	BaseURL   string
 
-	SessionID string
+	SessionID       string
+	Agent           string // --agent：整个会话用这个 agent 的提示词、工具限制和模型
+	ResumeSessionID string // --resume 带 id 时是要恢复的会话；--continue / 不带 id 的在 CLI 里补
 
 	EnableBash       bool
 	ClaudeCodePolicy bool // 也读 Claude Code 的托管设置（权限、env、hook 全部）和它的全部配置，默认只读 glados 自己的
@@ -89,11 +98,13 @@ type Flags struct {
 // Load 按 flag > 环境变量 > 默认值合并配置。
 func Load(f Flags, getenv func(string) string) (*Config, error) {
 	cfg := &Config{
-		Workdir:    f.Workdir,
-		ConfigDir:  first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
-		SessionID:  f.SessionID,
-		Model:      ModelConfig{API: first(f.API, APIAnthropic)},
-		EnableBash: f.EnableBash,
+		Workdir:         f.Workdir,
+		ConfigDir:       first(f.ConfigDir, getenv("GLADOS_CONFIG_DIR")),
+		SessionID:       f.SessionID,
+		Agent:           f.Agent,
+		ResumeSessionID: f.ResumeSessionID,
+		Model:           ModelConfig{API: first(f.API, APIAnthropic)},
+		EnableBash:      f.EnableBash,
 
 		PermissionMode: f.PermissionMode, // 空串表示没指定，用托管设置的 defaultMode，再没有才是 default
 		AllowRules:     SplitRules(f.AllowedTools...),

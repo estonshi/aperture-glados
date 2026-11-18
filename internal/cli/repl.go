@@ -62,6 +62,10 @@ func repl(ctx context.Context, cfg *config.Config, o Options, rl lineReader, out
 	if !cfg.Covered() && !term.trust(cfg, stderr) {
 		return 1
 	}
+	if err := resolveResume(ctx, cfg, &o, term.pick); err != nil { // 要在装配前：主 agent 按恢复的会话的标签选
+		fmt.Fprintln(stderr, "glados:", err)
+		return 1
+	}
 	ag, err := potat.New(cfg, term)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
@@ -69,7 +73,7 @@ func repl(ctx context.Context, cfg *config.Config, o Options, rl lineReader, out
 	}
 	defer closeAgent(ag, stderr)
 	ag.OnModeChange(term.setMode) // 批准计划后自动离开 plan 也要更新提示符
-	sess, resumed, err := openSession(ctx, ag, o, term.pick)
+	sess, resumed, err := openSession(ctx, ag, o)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
 		return 1
@@ -87,7 +91,11 @@ func repl(ctx context.Context, cfg *config.Config, o Options, rl lineReader, out
 		}
 	}})
 
-	fmt.Fprintf(out, "%sGLaDOS · %s · %s%s\n", dim, cfg.Model.Name, cfg.Workdir, reset)
+	name := "GLaDOS"
+	if m := ag.MainAgent(); m != "" {
+		name += " · @" + m // 照 CC 在启动标题里显示 @<名字>
+	}
+	fmt.Fprintf(out, "%s%s · %s · %s%s\n", dim, name, ag.ModelName(), cfg.Workdir, reset)
 	for _, a := range ag.Announcements() {
 		fmt.Fprintln(out, a)
 	}

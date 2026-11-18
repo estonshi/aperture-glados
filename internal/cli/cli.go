@@ -44,38 +44,45 @@ func closeAgent(ag *potat.Agent, stderr io.Writer) {
 	}
 }
 
-// openSession 按 --continue / --resume / --fork-session 打开会话；pick 为 nil 时不能让人选（-p）。
-func openSession(ctx context.Context, ag *potat.Agent, o Options, pick func([]potat.SessionSummary) (string, error)) (sess *potat.Session, resumed bool, err error) {
+// resolveResume 在装配前定下要恢复的会话：--continue 和 --resume 不带 id 时先把列表读出来，
+// 装配时才能按这个会话的 agent 标签套用同一个主 agent（dev-docs/17-main-agent.md）。pick 为 nil 时不能让人选（-p）。
+func resolveResume(ctx context.Context, cfg *config.Config, o *Options, pick func([]potat.SessionSummary) (string, error)) error {
 	id := o.ResumeID
-	switch {
-	case o.Continue || o.Resume && id == "":
-		list, err := ag.Sessions(ctx)
+	if id == "" && (o.Continue || o.Resume) {
+		list, err := potat.StoredSessions(cfg)
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		if len(list) == 0 {
-			return nil, false, errors.New("no conversation found to continue in this directory")
+			return errors.New("no conversation found to continue in this directory")
 		}
 		id = list[0].ID
 		if o.Resume {
 			if pick == nil {
-				return nil, false, errors.New("--resume needs a session id with --print")
+				return errors.New("--resume needs a session id with --print")
 			}
 			if id, err = pick(list); err != nil {
-				return nil, false, err
+				return err
 			}
 		}
-	case !o.Resume:
-		sess, err := ag.NewSession(ctx)
+	}
+	o.ResumeID, cfg.ResumeSessionID = id, id
+	return nil
+}
+
+// openSession 按 --resume / --fork-session 打开会话；恢复哪个由 resolveResume 在装配前定好，没有就是新会话。
+func openSession(ctx context.Context, ag *potat.Agent, o Options) (sess *potat.Session, resumed bool, err error) {
+	if o.ResumeID == "" {
+		sess, err = ag.NewSession(ctx)
 		return sess, false, err
 	}
 	if o.ForkSession {
-		sess, err = ag.ResumeFork(ctx, id, "")
+		sess, err = ag.ResumeFork(ctx, o.ResumeID, "")
 	} else {
-		sess, err = ag.Resume(ctx, id)
+		sess, err = ag.Resume(ctx, o.ResumeID)
 	}
 	if errors.Is(err, potat.ErrSessionNotFound) {
-		return nil, false, fmt.Errorf("no conversation found with session id %s", id)
+		return nil, false, fmt.Errorf("no conversation found with session id %s", o.ResumeID)
 	}
 	return sess, err == nil, err
 }
@@ -139,6 +146,10 @@ func runPrint(ctx context.Context, cfg *config.Config, o Options, stdin io.Reade
 		fmt.Fprintln(stderr, "glados: input must be provided either through stdin or as a prompt argument when using --print")
 		return 2
 	}
+	if err := resolveResume(ctx, cfg, &o, nil); err != nil {
+		fmt.Fprintln(stderr, "glados:", err)
+		return 1
+	}
 	ag, err := potat.New(cfg, nil) // -p 没人能批：要审批的调用照 Claude Code 一律拒绝
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
@@ -148,7 +159,7 @@ func runPrint(ctx context.Context, cfg *config.Config, o Options, stdin io.Reade
 	for _, a := range ag.Announcements() {
 		fmt.Fprintln(stderr, a)
 	}
-	sess, _, err := openSession(ctx, ag, o, nil)
+	sess, _, err := openSession(ctx, ag, o)
 	if err != nil {
 		fmt.Fprintln(stderr, "glados:", err)
 		return 1

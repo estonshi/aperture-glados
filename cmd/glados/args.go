@@ -53,11 +53,13 @@ var argSpecs = []argSpec{
 	{[]string{"-c", "--continue"}, boolArg, "", "continue the most recent conversation in this directory", func(o *options, _ []string) error { o.run.Continue = true; return nil }},
 	{[]string{"-r", "--resume"}, optionalArg, "[id]", "resume a conversation by session id, or pick one from a list", func(o *options, v []string) error {
 		o.run.Resume, o.run.ResumeID = true, strings.Join(v, "")
+		o.flags.ResumeSessionID = o.run.ResumeID // 恢复时按这个会话的 agent 标签装配；不带 id 的在 cli 里补
 		return nil
 	}},
 	{[]string{"--fork-session"}, boolArg, "", "with --resume or --continue: continue in a new session, leaving the original as it was", func(o *options, _ []string) error { o.run.ForkSession = true; return nil }},
 	{[]string{"--session-id"}, valueArg, "<id>", "use this id for the new session", func(o *options, v []string) error { o.flags.SessionID = v[0]; return nil }},
 	{[]string{"--model"}, valueArg, "<model>", "model name; a [1m] suffix selects the 1M context window", func(o *options, v []string) error { o.flags.Model = v[0]; return nil }},
+	{[]string{"--agent"}, valueArg, "<name>", "run the session as this agent: its prompt, tool limits and model", func(o *options, v []string) error { o.flags.Agent = v[0]; return nil }},
 	{[]string{"--permission-mode"}, valueArg, "<mode>", "default, acceptEdits, plan, bypassPermissions or rules", func(o *options, v []string) error {
 		o.flags.PermissionMode = v[0]
 		if v[0] == "manual" {

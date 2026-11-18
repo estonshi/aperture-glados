@@ -171,6 +171,7 @@ type openParams struct {
 	AliasModels    map[string]string     `json:"aliasModels"` // App 的 defaultTier 不用：没配的档不补
 	PermissionMode string                `json:"permissionMode"`
 	AllowRules     []string              `json:"allowRules"`
+	Agent          string                `json:"agent"` // 主 agent 名字（glados 的扩展，App 的 CreateSessionOptions 里还没有）
 	SystemPrompt   string                `json:"systemPrompt"`
 	Suggestions    *bool                 `json:"promptSuggestions"` // 盖过 initialize 里的
 	McpConfig      string                `json:"mcpConfig"`
@@ -200,6 +201,13 @@ func (p *openParams) config(o Options) (*config.Config, error) {
 	}
 	if p.PermissionMode != "" {
 		f.PermissionMode = p.PermissionMode
+	}
+	f.Agent = first(p.Agent, f.Agent) // session/open 盖在 serve 的 --agent 上
+	if p.Resume != nil {
+		f.ResumeSessionID = p.Resume.SessionID // 没指定 agent 时按它的标签装配
+	}
+	if p.Fork != nil {
+		f.ResumeSessionID = p.Fork.SessionID
 	}
 	f.AllowedTools = append(f.AllowedTools, p.AllowRules...)
 	if len(p.McpServers) > 0 {
@@ -294,8 +302,11 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	ag, err := potat.New(cfg, s.asker)
 	if err != nil {
-		if strings.Contains(err.Error(), "disabled by your organization") {
+		switch {
+		case strings.Contains(err.Error(), "disabled by your organization"):
 			return nil, stdio.Errorf(stdio.CodePolicy, "%v", err)
+		case errors.Is(err, potat.ErrUnknownAgent):
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "%v", err)
 		}
 		return nil, err
 	}
@@ -355,7 +366,7 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 	}
 	s.mu.Lock()
 	s.ag, s.sess, s.stop, s.pump, s.uuids = ag, sess, stop, pm, uuids
-	s.model, s.effort = cfg.Model.Name, cfg.Model.Effort
+	s.model, s.effort = ag.ModelName(), ag.ModelEffort() // 主 agent 可能换过模型和强度
 	if p.Suggestions != nil {
 		s.suggest = *p.Suggestions
 	}
@@ -366,12 +377,12 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 
 // greet 在回了 session/open 之后补发会话信息，App 拿到 sessionId 才开始读事件。
 func (s *server) greet(cfg *config.Config, ag *potat.Agent, sess *potat.Session) {
-	s.emit(map[string]any{"type": "session", "sessionId": sess.ID(), "model": cfg.Model.Name, "cwd": cfg.Workdir})
+	s.emit(map[string]any{"type": "session", "sessionId": sess.ID(), "model": ag.ModelName(), "cwd": cfg.Workdir})
 	s.emitCommands(sess)
 	s.emit(map[string]any{"type": "capabilities", "caps": capabilities()})
-	opts := map[string]any{"type": "config_options", "models": []any{}, "efforts": efforts, "modes": modes, "mode": ag.Mode(sess), "model": cfg.Model.Name}
-	if cfg.Model.Effort != "" {
-		opts["effort"] = cfg.Model.Effort
+	opts := map[string]any{"type": "config_options", "models": []any{}, "efforts": efforts, "modes": modes, "mode": ag.Mode(sess), "model": ag.ModelName()}
+	if e := ag.ModelEffort(); e != "" {
+		opts["effort"] = e
 	}
 	s.emit(opts)
 	for _, a := range ag.Announcements() {

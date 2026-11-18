@@ -44,11 +44,12 @@ GLADOS_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/gla
 | `provider` | 模型设置：`api`（三选一；不传时用 `--api` 的值，都没有就是 `anthropic.messages`）、`baseUrl`、`model`（加 `[1m]` 使用 1M 窗口）、`effort`、`contextWindow` |
 | `aliasModels` | 模型分档，键是 `haiku` / `sonnet` / `opus` / `fable`，作用和 `GLADOS_MODEL_MINI` 等分档环境变量相同（`haiku` 对应 mini，`sonnet` 对应 standard，`opus` 对应 grand，`fable` 对应 titan） |
 | `permissionMode`、`allowRules` | 权限模式，以及额外的放行规则 |
+| `agent` | 整个会话用哪个子 agent 来跑：它的提示词、工具限制和模型，见[把子 agent 设成主 agent](07-extensions.md#自定义子-agent)。不传就用 settings 的 `agent`；名字不存在时返回错误 `-32602` |
 | `systemPrompt` | 替换提示词里的「身份」部分（默认是「GLaDOS，在用户仓库里工作的编码 agent」），其余提示词保持不变 |
 | `mcpServers`、`pluginPaths`、`subagents` | 宿主自带的 MCP 服务、插件目录和子 agent，叠加在配置文件之上 |
 | `promptSuggestions` | 每轮结束后要不要预测用户的下一句话 |
-| `resume: {sessionId, at?}` | 恢复一个会话；`at` 写成 `{before: 消息 id}` 或 `{upTo: 消息 id}`，恢复后把对话截断到那里 |
-| `fork: {sessionId, before?, upTo?}` | 从某个会话分叉出一个新会话 |
+| `resume: {sessionId, at?}` | 恢复一个会话；`at` 写成 `{before: 消息 id}` 或 `{upTo: 消息 id}`，恢复后把对话截断到那里。没传 `agent` 时用这个会话自己记下的主 agent |
+| `fork: {sessionId, before?, upTo?}` | 从某个会话分叉出一个新会话，分叉出来的会话照旧用它记下的主 agent |
 
 ## 方法
 
@@ -60,7 +61,7 @@ GLADOS_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/gla
 | `session/setPermissionMode` | 切换权限模式；被公司策略禁止时返回错误 `-32001` |
 | `session/setConfig` | 参数 `{kind: "model" \| "effort" \| "window", value}`。换模型和思考强度从下一轮生效，换窗口从下一次模型调用生效 |
 | `session/contextUsage` | 返回 `{used, max, autoCompactAt}` |
-| `session/info` | 返回上下文构成、MCP 状态、技能列表（另外还会给出 `plugins` 和 `agents`） |
+| `session/info` | 返回上下文构成、MCP 状态、技能列表（另外还会给出 `plugins`、`agents`，指定了主 agent 时还有 `agent`） |
 | `session/mcpReconnect` | 参数 `{serverName}`，让一个 MCP 服务立刻重连。只是发起重连、不等结果，连没连上用 `session/info` 查。服务不存在、被策略禁止、项目里没放行、已停用、需要登录时返回错误 `-32602` |
 | `session/mcpToggle` | 参数 `{serverName, enabled}`，启用或停用一个 MCP 服务，按项目记住，下次启动照旧。停用会撤掉它的工具和命令，随后推送新的 `commands` 事件。拒绝的情形同上 |
 | `session/rewind` | 参数 `{at: {before}, dryRun, files}`。回退对话，也可以同时把改过的文件还原；`dryRun` 可以先看看会动到哪些文件 |

@@ -67,6 +67,9 @@ func (a *Agent) NewSession(ctx context.Context) (*Session, error) {
 // ErrSessionNotFound 是 Resume 的 id 没存过。
 var ErrSessionNotFound = kernel.ErrSessionNotFound
 
+// ErrUnknownAgent 是指定的主 agent 名字找不到定义。
+var ErrUnknownAgent = core.ErrUnknownAgent
+
 // Resume 重开存过的会话，「始终允许」的规则跟着恢复。
 func (a *Agent) Resume(ctx context.Context, id string) (*Session, error) {
 	s, err := a.ag.Resume(ctx, id)
@@ -99,12 +102,34 @@ func (a *Agent) Sessions(ctx context.Context) ([]SessionSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	return summaries(found), nil
+}
+
+// StoredSessions 不装配 agent 就读出会话列表：--continue / --resume 要在选主 agent 之前知道恢复哪个会话。
+func StoredSessions(cfg *config.Config) ([]SessionSummary, error) {
+	found, err := core.StoredSessions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return summaries(found), nil
+}
+
+func summaries(found []core.SessionSummary) []SessionSummary {
 	out := make([]SessionSummary, len(found))
 	for i, s := range found {
 		out[i] = SessionSummary(s)
 	}
-	return out, nil
+	return out
 }
+
+// MainAgent 是这个会话用的主 agent 名字，空是默认的。
+func (a *Agent) MainAgent() string { return a.ag.MainAgent() }
+
+// ModelName 是主 agent 实际用的模型名；模型被主 agent 换过时和配置里的不一样。
+func (a *Agent) ModelName() string { return a.ag.ModelName() }
+
+// ModelEffort 是主 agent 实际用的思考强度。
+func (a *Agent) ModelEffort() string { return a.ag.ModelEffort() }
 
 func (a *Agent) Close(ctx context.Context) error { return a.ag.Close(ctx) }
 
@@ -548,8 +573,9 @@ func FindMCP(cfg *config.Config, name string) (config.MCPServer, bool) {
 }
 
 // MCPList 照 claude mcp list 把各 server 连一遍看状态：和会话一样装配，连完就关。
+// 不套主 agent：只看配置和连接状态，settings 里的 agent 写错也不该让它失败。
 func MCPList(ctx context.Context, cfg *config.Config) ([]MCPStatus, error) {
-	cfg.NoHooks = true
+	cfg.NoHooks, cfg.NoMainAgent = true, true
 	ag, err := core.Build(cfg)
 	if err != nil {
 		return nil, err

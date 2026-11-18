@@ -56,6 +56,7 @@ GLaDOS 的配置分两级：**用户级**跟着你走，对所有项目生效；
 
 - 规则的写法见[规则怎么写](06-permissions.md#规则怎么写)，hooks 的说明见[扩展](07-extensions.md#hooks)。
 - 出于安全考虑，项目级设置里的 `defaultMode: "bypassPermissions"` 不会生效，免得一个仓库替你打开「全部放行」。
+- `"agent"` 指定整个会话用哪个子 agent 来跑（提示词、工具限制和模型都按它），见[把子 agent 设成主 agent](07-extensions.md#自定义子-agent)。命令行 `--agent <名字>` 优先于它；恢复会话时不看它，只认会话自己记下的 agent。
 
 ## 环境变量
 

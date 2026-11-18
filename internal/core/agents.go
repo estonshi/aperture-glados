@@ -1,8 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -207,6 +209,114 @@ func agentHooks(rules map[string]customAgent) []kernel.Option {
 		}))
 	}
 	return opts
+}
+
+// ---- 主 agent（dev-docs/17-main-agent.md） ----
+
+// mainAgent 是入口选中的主 agent：整个会话换成它的提示词、工具限制和模型。
+type mainAgent struct {
+	def    subagent.Def
+	model  string // 定义里的档名（mini 这类，已经 resolve 过）或完整模型 id；空或 inherit 是不换
+	effort string
+}
+
+// pickMainAgent 决定这次装配用哪个主 agent：显式指定的 > 恢复会话标签里的 > settings 的。都没给是空串（默认的 GLaDOS）。
+// resumed 为真表示名字来自要恢复的会话：那时定义没了照 CC 用默认的继续并警告，不能当拼错的名字报错。
+func pickMainAgent(cfg *config.Config, settingsAgent string) (name string, resumed bool) {
+	switch {
+	case cfg.NoMainAgent:
+		return "", false
+	case cfg.Agent != "":
+		return cfg.Agent, false
+	case cfg.ResumeSessionID != "":
+		return sessionAgent(cfg, cfg.ResumeSessionID), true
+	}
+	return settingsAgent, false
+}
+
+// ErrUnknownAgent 是主 agent 的名字找不到定义。
+var ErrUnknownAgent = errors.New("unknown agent")
+
+// findMainAgent 按名字找定义：custom 已按优先级排好（同名时排前面的赢），没被盖掉的内置的在后。
+func findMainAgent(custom []customAgent, name string) (mainAgent, error) {
+	for _, a := range custom {
+		if a.def.Name == name {
+			return mainAgent{def: a.def, model: a.model, effort: a.effort}, nil
+		}
+	}
+	for _, d := range builtinAgents() {
+		if d.Name == name {
+			return mainAgent{def: d}, nil
+		}
+	}
+	var names []string
+	for _, a := range custom {
+		names = append(names, a.def.Name)
+	}
+	for _, d := range builtinAgents() {
+		if !slices.ContainsFunc(custom, func(a customAgent) bool { return a.def.Name == d.Name }) {
+			names = append(names, d.Name)
+		}
+	}
+	slices.Sort(names)
+	return mainAgent{}, fmt.Errorf("%w %q (available: %s)", ErrUnknownAgent, name, strings.Join(slices.Compact(names), ", "))
+}
+
+// deriveOptions 是套在默认主 agent 上的一层：提示词整段换成定义正文，工具按 Tools / DenyTools 过滤，模型和强度按定义。
+// 昵称、说明、运行时约定、分档说明、环境段和说明文件照旧，hook 整套继承，审批规则和审批者无论如何都继承。
+func (m mainAgent) deriveOptions(cfg *config.Config, p provider.Provider, use []kernel.Extension) kernel.DeriveOptions {
+	instr := m.def.Instructions
+	return kernel.DeriveOptions{
+		Instructions: &instr,
+		Model:        m.modelRef(cfg, p),
+		ToolFilter:   func(ts kernel.ToolSpec) bool { return agentAllows(m.def, ts.Name) },
+		InheritHooks: true,
+		Use:          use,
+	}
+}
+
+// agentAllows 是 potatOS 子 agent 的规则：Tools 为 nil 是全部，DenyTools 一律去掉；写了 Agent 才留下派的工具。
+func agentAllows(def subagent.Def, tool string) bool {
+	return (def.Tools == nil || slices.Contains(def.Tools, tool)) && !slices.Contains(def.DenyTools, tool)
+}
+
+// modelRef 是定义换掉的模型：档名换成配了的那个模型，完整 id 直接用，inherit 或没写是不换（nil）。
+func (m mainAgent) modelRef(cfg *config.Config, p provider.Provider) *provider.ModelRef {
+	if m.model == "" || m.model == "inherit" {
+		if m.effort == "" {
+			return nil
+		}
+		return &provider.ModelRef{Provider: p, Model: cfg.Model.Name, Params: ModelParams(m.effort)}
+	}
+	name := m.model
+	if tier, ok := tierKey(name); ok {
+		if configured, ok := cfg.Model.Tiers[tier]; ok {
+			name = configured // resolve 已经把没配的档换成 inherit 了，这里再确认一次
+		}
+	}
+	return &provider.ModelRef{Provider: p, Model: name, Params: ModelParams(cmp.Or(m.effort, cfg.Model.Effort))}
+}
+
+// tierKey 是模型看到的档名（mini 这类）换回配置里的键。
+func tierKey(name string) (string, bool) {
+	for k, v := range tierNames {
+		if v == name {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// resolveCustom 把定义里的模型档名换好；告警只报一次，subagentOptions 里还会 resolve 一遍，换过的不会再警告。
+func resolveCustom(cfg *config.Config, custom []customAgent) ([]customAgent, []string) {
+	out := make([]customAgent, len(custom))
+	var warnings []string
+	for i, a := range custom {
+		resolved, w := a.resolve(cfg)
+		out[i] = resolved
+		warnings = append(warnings, w...)
+	}
+	return out, warnings
 }
 
 // agentName 照 CC：自己写的子 agent 名字里不能有 :，那是留给插件分层用的。

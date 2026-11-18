@@ -117,6 +117,9 @@ func (s *server) info(ctx context.Context, sess *potat.Session) (any, error) {
 		out["plugins"] = list
 	}
 	out["agents"] = s.ag.Agents()
+	if name := s.ag.MainAgent(); name != "" {
+		out["agent"] = name // 整个会话用的主 agent；App 的 SessionInfo 里还没有这一项
+	}
 	return out, nil
 }
 

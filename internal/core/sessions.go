@@ -13,17 +13,32 @@ import (
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/message"
 	"github.com/estonshi/aperture-potatos/store"
+	"github.com/estonshi/aperture-potatos/store/jsonl"
 
 	"github.com/estonshi/aperture-glados/internal/config"
 	"github.com/estonshi/aperture-glados/internal/perm"
 )
 
-// 会话标签：--continue 和 --resume 的列表靠它们找当前目录用过的会话。
+// 会话标签：--continue 和 --resume 的列表靠它们找当前目录用过的会话，agent 记着恢复时要按哪个主 agent 装配。
 const (
 	labelCwd     = "cwd"
 	labelTitle   = "title"
 	labelUpdated = "updated"
+	labelAgent   = "agent"
 )
+
+// sessionAgent 在装配前读要恢复的会话的 agent 标签：没有 agent 的会话（老会话、默认的）回空串。
+func sessionAgent(cfg *config.Config, id string) string {
+	ls, ok := jsonl.New(cfg.SessionsDir()).(store.LabelStore)
+	if !ok {
+		return ""
+	}
+	rec, found, err := ls.LoadLabels(context.Background(), id)
+	if err != nil || !found {
+		return ""
+	}
+	return rec.Labels[labelAgent]
+}
 
 // SessionSummary 是 --resume 列表里的一行。
 type SessionSummary struct {
@@ -89,6 +104,7 @@ func title(s string) string {
 }
 
 // Resume 重开存过的会话，和 NewSession 一样装上权限模式和它记下的「始终允许」，历史里碰过的文件算读过。
+// 标签不改：内核恢复时沿用会话里记下的系统提示词，所以这个会话永远属于它创建时的那个 agent（dev-docs/17-main-agent.md）。
 func (a *Agent) Resume(ctx context.Context, id string) (*kernel.Session, error) {
 	sess, err := a.Agent.Resume(ctx, id, SessionOptions(a.cfg)...)
 	if err != nil {
@@ -121,6 +137,9 @@ func (a *Agent) ResumeFork(ctx context.Context, id, at string) (sess *kernel.Ses
 	}
 	from := src.Info()
 	labels := map[string]string{labelCwd: a.cfg.Workdir, labelTitle: from.Labels[labelTitle], labelUpdated: from.Labels[labelUpdated]}
+	if g := from.Labels[labelAgent]; g != "" {
+		labels[labelAgent] = g // 分叉出来的会话照旧按原来的主 agent 装配（它的系统提示词也是从原会话复制的）
+	}
 	if err := sess.SetLabels(ctx, labels); err != nil {
 		_ = sess.Close(ctx)
 		return nil, err
@@ -139,6 +158,30 @@ func (a *Agent) Sessions(ctx context.Context) ([]SessionSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	return summarize(found), nil
+}
+
+// StoredSessions 不装配 agent 就读出会话列表：--continue / --resume 要在选主 agent 之前知道恢复哪个会话（dev-docs/17-main-agent.md）。
+func StoredSessions(cfg *config.Config) ([]SessionSummary, error) {
+	ls, ok := jsonl.New(cfg.SessionsDir()).(store.LabelStore)
+	if !ok {
+		return nil, nil
+	}
+	recs, err := ls.FindLabels(context.Background(), map[string]string{labelCwd: cfg.Workdir})
+	if err != nil {
+		return nil, err
+	}
+	var found []kernel.SessionLabels
+	for _, r := range recs {
+		if r.ParentSessionID == "" { // 子 agent 和旁路会话不进列表
+			found = append(found, kernel.SessionLabels{SessionID: r.SessionID, Labels: r.Labels})
+		}
+	}
+	return summarize(found), nil
+}
+
+// summarize 把存过的会话排成 --resume 列表：没说过话的不要，最近用过的在前。
+func summarize(found []kernel.SessionLabels) []SessionSummary {
 	var out []SessionSummary
 	for _, s := range found {
 		if s.Labels[labelTitle] == "" {
@@ -150,5 +193,5 @@ func (a *Agent) Sessions(ctx context.Context) ([]SessionSummary, error) {
 	slices.SortStableFunc(out, func(x, y SessionSummary) int {
 		return cmp.Or(y.Updated.Compare(x.Updated), strings.Compare(y.ID, x.ID))
 	})
-	return out, nil
+	return out
 }

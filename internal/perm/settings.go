@@ -34,6 +34,7 @@ type Layered struct {
 	Hooks       []HookSource
 	Env         map[string]string
 	DefaultMode string
+	Agent       string // 整个会话用的主 agent 名字，高优先级的层赢
 	Dirs        []string
 	Untrusted   []string // 有放行规则或额外目录、却因为没信任而没生效的文件
 
@@ -104,6 +105,9 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 		}
 		l.EnabledPlugins = addEnabled(l.EnabledPlugins, s.EnabledPlugins)
 		l.DisableSkillShell = l.DisableSkillShell || s.DisableSkillShellExecution
+		if l.Agent == "" {
+			l.Agent = s.Agent
+		}
 		switch m := p.DefaultMode; {
 		case m == "" || l.DefaultMode != "":
 		case f.Project && m == string(Bypass):

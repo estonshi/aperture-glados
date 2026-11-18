@@ -121,6 +121,129 @@ func types(evs []map[string]any) []string {
 	return out
 }
 
+// session/open 带 agent：整个会话按那个 agent 装配，session/info 报出来，模型那边看不到 Write。
+func TestOpenWithAgent(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "looked around"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	if _, e := h.call("initialize", map[string]any{"protocolVersion": 1}); e != nil {
+		t.Fatalf("initialize: %v", e)
+	}
+	if _, e := h.call("session/open", map[string]any{"cwd": work, "configDir": confDir, "agent": "Explore",
+		"provider": map[string]any{"baseUrl": srv.URL, "model": "claude-opus-5-5"}}); e != nil {
+		t.Fatalf("open: %v", e)
+	}
+	if ev := h.waitEvent("session"); ev["model"] != "claude-opus-5-5" {
+		t.Errorf("session event %v", ev)
+	}
+	info, e := h.call("session/info", map[string]any{})
+	if e != nil || info["agent"] != "Explore" {
+		t.Fatalf("session/info: %v %v", info, e)
+	}
+	if _, e := h.call("session/send", map[string]any{"text": "hi"}); e != nil {
+		t.Fatalf("send: %v", e)
+	}
+	h.waitEvent("done")
+	reqs := model.Requests()
+	var sawRead bool
+	for _, body := range reqs {
+		if strings.Contains(body, `"name":"Write"`) || strings.Contains(body, `"name":"Edit"`) {
+			t.Errorf("Explore was offered a write tool: %s", body)
+		}
+		sawRead = sawRead || strings.Contains(body, `"name":"Read"`)
+	}
+	if !sawRead {
+		t.Error("Read was not offered to the model")
+	}
+	if _, e := h.call("session/close", map[string]any{}); e != nil {
+		t.Fatalf("close: %v", e)
+	}
+	if err := <-h.done; err != nil {
+		t.Errorf("Serve: %v", err)
+	}
+}
+
+// 主 agent 换了模型时，宿主只改思考强度不会把模型换回 provider.model；恢复后也还是 agent 的模型。
+func TestAgentModelSurvivesEffortChange(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{{Text: "one"}, {Text: "two"}}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	work, confDir := t.TempDir(), t.TempDir()
+	dir := filepath.Join(confDir, "agents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tuned.md"),
+		[]byte("---\nname: tuned\ndescription: tuned agent\nmodel: agent-model\n---\nAnswer briefly.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	res, e := h.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"agent": "tuned"}))
+	if e != nil {
+		t.Fatalf("open: %v", e)
+	}
+	sid := res["sessionId"].(string)
+	if ev := h.waitEvent("session"); ev["model"] != "agent-model" {
+		t.Errorf("session event model %v", ev["model"])
+	}
+	h.waitEvent("config_options")
+	h.turn("u1", "hi")
+	if req := model.LastRequest(); !strings.Contains(req, `"model":"agent-model"`) {
+		t.Errorf("the first turn used %s", req)
+	}
+
+	// 只改强度：模型的另外一半照旧。
+	if _, e := h.call("session/setConfig", map[string]any{"kind": "effort", "value": "low"}); e != nil {
+		t.Fatalf("setConfig: %v", e)
+	}
+	if ev := h.waitEvent("config_options"); ev["effort"] != "low" {
+		t.Errorf("config_options %v", ev)
+	}
+	h.turn("u2", "again")
+	if req := model.LastRequest(); !strings.Contains(req, `"model":"agent-model"`) || strings.Contains(req, `"model":"claude-opus-5-5"`) {
+		t.Errorf("changing the effort switched the model back: %s", req)
+	}
+	if _, e := h.call("session/close", map[string]any{}); e != nil {
+		t.Fatalf("close: %v", e)
+	}
+	<-h.done
+
+	// 恢复：按会话标签重新套 agent，模型仍是它的。
+	h2 := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	if _, e := h2.call("session/open", testOpen(work, confDir, srv.URL, map[string]any{"resume": map[string]any{"sessionId": sid}})); e != nil {
+		t.Fatalf("resume: %v", e)
+	}
+	if ev := h2.waitEvent("session"); ev["model"] != "agent-model" {
+		t.Errorf("resumed session event model %v", ev["model"])
+	}
+	if ev := h2.waitEvent("config_options"); ev["model"] != "agent-model" {
+		t.Errorf("resumed config_options %v", ev)
+	}
+	h2.call("session/close", map[string]any{})
+	<-h2.done
+}
+
+// session/open 的 agent 写错时回参数错误，宿主能直接给用户看。
+func TestOpenUnknownAgent(t *testing.T) {
+	model := &fakemodel.Model{Route: titleRoute}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	h := startHost(t, map[string]string{"GLADOS_API_KEY": "test"})
+	if _, e := h.call("initialize", map[string]any{"protocolVersion": 1}); e != nil {
+		t.Fatalf("initialize: %v", e)
+	}
+	_, e := h.call("session/open", map[string]any{"cwd": t.TempDir(), "configDir": t.TempDir(), "agent": "no-such-agent",
+		"provider": map[string]any{"baseUrl": srv.URL, "model": "claude-opus-5-5"}})
+	if e == nil || e["code"] != -32602.0 {
+		t.Fatalf("open with an unknown agent: %v", e)
+	}
+	_ = h.in.Close() // 没开成会话，session/close 也是 CodeNotOpen；关掉 stdin 结束进程
+	<-h.done
+}
+
 // TestSendApproveToolDone 是 M5 的验收：脚本通过 stdin 喂 JSON-RPC、读 stdout，跑通「发消息 → 审批 → 工具 → done」。
 func TestSendApproveToolDone(t *testing.T) {
 	model := &fakemodel.Model{Route: titleRoute, Replies: []fakemodel.Reply{

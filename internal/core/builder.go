@@ -1,6 +1,9 @@
 package core
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -70,17 +73,24 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 	}
 	// 在 newPermissions 之后：settings 的 additionalDirectories 也带 skills、commands、agents
 	custom, warnings := customAgents(cfg, plugins.agents)
+	custom, resolvedWarnings := resolveCustom(cfg, custom) // 先换好档名：主 agent 和子 agent 用同一份，告警只报一次
 	subOpts, agentOpts, w := subagentOptions(cfg, p, custom)
 	sd, w2 := skillDirs(cfg)
-	for _, w := range slices.Concat(warnings, w, w2) {
+	for _, w := range slices.Concat(warnings, resolvedWarnings, w, w2) {
 		fmt.Fprintf(os.Stderr, "glados: %s\n", w)
+	}
+	main, err := buildMainAgent(cfg, perms.layered.Agent, custom)
+	if err != nil {
+		return nil, err
 	}
 	sd = append(sd, plugins.skills...)
 	mem := newMemStore(cfg)
-	exts := []kernel.Extension{
-		subagent.New(subOpts),
-		memory.New(memory.Options{Instructions: instructionFiles{cfg}, Store: mem, ScopeFunc: mem.scope}),
+	sa := subagent.New(subOpts)
+	var exts []kernel.Extension
+	if main.def.Name == "" { // 指定了主 agent 时不装在父 agent 上：它把定义存在 agent 级状态里，Derive 出来的那一层看不到
+		exts = append(exts, sa)
 	}
+	exts = append(exts, memory.New(memory.Options{Instructions: instructionFiles{cfg}, Store: mem, ScopeFunc: mem.scope}))
 	var shellEnv []string
 	if len(plugins.bin) > 0 { // 照 CC：启用的插件的 bin/ 在 Bash 的 PATH 上
 		shellEnv = []string{"PATH=" + strings.Join(append(slices.Clone(plugins.bin), os.Getenv("PATH")), string(os.PathListSeparator))}
@@ -136,13 +146,60 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		return nil, err
 	}
 	mcpSt.started.Store(true)
-	a := &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd, mcp: mcpSt, plugins: plugins.info, agents: agentInfos(subOpts.Defs, custom)}
+	a := &Agent{Agent: ag, cfg: cfg, permissions: perms, ws: ws, prov: p, skills: sd, mcp: mcpSt, plugins: plugins.info, agents: agentInfos(subOpts.Defs, custom),
+		modelName: cfg.Model.Name, modelEffort: cfg.Model.Effort}
+	if main.def.Name != "" {
+		// 主 agent 照常装好再套一层：提示词、工具、模型换掉，其余路径一概不改。
+		// subagent 装在这一层：它把定义和模型选项存在 agent 级状态里，Derive 出来的 agent 看不到父 agent 的状态；
+		// 定义里没写 Agent 就不装，Tools 过滤对 Use 装进来的注册项不管用。
+		var use []kernel.Extension
+		if agentAllows(main.def, subagent.Name) {
+			use = append(use, sa)
+		}
+		derived, err := ag.Derive(main.deriveOptions(cfg, p, use))
+		if err != nil {
+			_ = ag.Close(context.Background())
+			return nil, err
+		}
+		a.parent, a.Agent, a.agentName = ag, derived, main.def.Name
+		if ref := main.modelRef(cfg, p); ref != nil {
+			a.modelName = ref.Model
+			a.modelEffort = cmp.Or(main.effort, cfg.Model.Effort)
+		}
+	}
 	if len(mcpServers) > 0 {
 		if err := a.watchMCP(); err != nil {
 			return nil, err
 		}
 	}
 	return a, nil
+}
+
+// Close 关掉这个 agent；指定了主 agent 时连父 agent 一起关，MCP 连接这类扩展装在父 agent 上。
+func (a *Agent) Close(ctx context.Context) error {
+	err := a.Agent.Close(ctx)
+	if a.parent != nil {
+		err = errors.Join(err, a.parent.Close(ctx))
+	}
+	return err
+}
+
+// buildMainAgent 决定这次装配用哪个主 agent 并找到定义：会话标签里的名字没了照 CC 用默认的继续并警告，
+// 显式给的（--agent、session/open）写错就报错，和 --model 写错一样早发现。
+func buildMainAgent(cfg *config.Config, settingsAgent string, custom []customAgent) (mainAgent, error) {
+	name, resumed := pickMainAgent(cfg, settingsAgent)
+	if name == "" {
+		return mainAgent{}, nil
+	}
+	m, err := findMainAgent(custom, name)
+	switch {
+	case err != nil && resumed:
+		fmt.Fprintf(os.Stderr, "glados: this session was running agent %q, which is no longer available; using the default agent\n", name)
+		return mainAgent{}, nil
+	case err != nil:
+		return mainAgent{}, err
+	}
+	return m, nil
 }
 
 // miniModel 是 WebFetch 提炼网页用的小模型：配置了 haiku 档就用它，否则用会话当前的模型。

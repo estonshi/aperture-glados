@@ -36,8 +36,16 @@ func TestParseArgs(t *testing.T) {
 		t.Error("a bool option with a value should fail")
 	}
 	o, _ = parseArgs([]string{"--resume", "ses_1", "--fork-session", "--session-id", "x"})
-	if o.run.ResumeID != "ses_1" || !o.run.ForkSession || o.flags.SessionID != "x" {
+	if o.run.ResumeID != "ses_1" || !o.run.ForkSession || o.flags.SessionID != "x" || o.flags.ResumeSessionID != "ses_1" {
 		t.Errorf("resume: %+v %+v", o.run, o.flags)
+	}
+	o, _ = parseArgs([]string{"--agent", "Explore", "hi"})
+	if o.flags.Agent != "Explore" || o.run.Prompt != "hi" {
+		t.Errorf("agent: %+v %+v", o.run, o.flags)
+	}
+	o, _ = parseArgs([]string{"-r"})
+	if o.flags.ResumeSessionID != "" {
+		t.Errorf("resume without id should not pin a session: %q", o.flags.ResumeSessionID)
 	}
 	o, _ = parseArgs([]string{"--dangerously-skip-permissions", "--permission-mode", "plan"})
 	if o.flags.PermissionMode != "bypassPermissions" {

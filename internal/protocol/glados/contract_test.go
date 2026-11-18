@@ -57,7 +57,7 @@ func checkEvent(t *testing.T, ev map[string]any) {
 // resultSchemas 是 App 直接当自己类型用的方法返回值；gladosExtra 是返回值里 App 类型没有的 glados 扩展字段，校验前去掉。
 var (
 	resultSchemas = map[string]string{"session/info": "session-info.schema.json", "session/rewind": "rewind-result.schema.json"}
-	gladosExtra   = map[string][]string{"session/info": {"plugins", "agents"}}
+	gladosExtra   = map[string][]string{"session/info": {"plugins", "agents", "agent"}}
 )
 
 // checkResult 用 App 类型生成的 schema 校验方法返回值，别的方法不管。

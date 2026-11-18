@@ -33,7 +33,22 @@ type Agent struct {
 	mcp     *mcpState
 	plugins []PluginInfo
 	agents  []AgentInfo
+
+	// 指定了主 agent 时（dev-docs/17-main-agent.md）：Agent 换成 Derive 出来的那个，parent 是关闭时要一起关的父 agent。
+	parent      *kernel.Agent
+	agentName   string // 主 agent 的名字；空是默认的 GLaDOS
+	modelName   string // 实际用的模型和思考强度：CLI 标题、serve 的会话信息按它显示
+	modelEffort string
 }
+
+// MainAgent 是这个会话用的主 agent 名字，空是默认的。
+func (a *Agent) MainAgent() string { return a.agentName }
+
+// ModelName 是主 agent 实际用的模型名。
+func (a *Agent) ModelName() string { return a.modelName }
+
+// ModelEffort 是主 agent 实际用的思考强度。
+func (a *Agent) ModelEffort() string { return a.modelEffort }
 
 type permissions struct {
 	broker  *perm.Broker
@@ -163,7 +178,11 @@ func (a *Agent) OnForever(fn func(sessionID string, rules []string)) { a.broker.
 
 // NewSession 建会话并装上权限：配置的模式、这个会话以前记下的「始终允许」。
 func (a *Agent) NewSession(ctx context.Context, opts ...kernel.SessionOption) (*kernel.Session, error) {
-	opts = append([]kernel.SessionOption{kernel.WithLabels(map[string]string{labelCwd: a.cfg.Workdir})}, opts...)
+	labels := map[string]string{labelCwd: a.cfg.Workdir}
+	if a.agentName != "" {
+		labels[labelAgent] = a.agentName // 恢复和分叉时按它重新套用同一个主 agent
+	}
+	opts = append([]kernel.SessionOption{kernel.WithLabels(labels)}, opts...)
 	sess, err := a.Agent.NewSession(ctx, append(SessionOptions(a.cfg), opts...)...)
 	if err != nil {
 		return nil, err

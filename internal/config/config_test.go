@@ -21,12 +21,15 @@ func TestLoadPrecedence(t *testing.T) {
 		t.Errorf("SessionsDir = %s", cfg.SessionsDir())
 	}
 
-	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", Model: "flag-model", BaseURL: "https://flag.invalid"}, env)
+	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg", Model: "flag-model", BaseURL: "https://flag.invalid", Agent: "Explore", ResumeSessionID: "ses_1"}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Model.Name != "flag-model" || cfg.Model.BaseURL != "https://flag.invalid" {
 		t.Errorf("flags should win: %+v", cfg.Model)
+	}
+	if cfg.Agent != "Explore" || cfg.ResumeSessionID != "ses_1" {
+		t.Errorf("agent %q resume %q", cfg.Agent, cfg.ResumeSessionID)
 	}
 
 	cfg, err = Load(Flags{Workdir: "/tmp", ConfigDir: "/cfg"}, envOf(nil))

@@ -71,6 +71,15 @@ glados agents remove reviewer                        # 内置的、插件带的�
 
 `create` 默认建在项目的 `.glados/agents/` 下，加 `-s user` 建在配置目录下；`--prompt` 可以直接写上指令，不写就生成只有头部的文件，你再自己补上。
 
+**把子 agent 设成主 agent。** 想让整个会话都用某个 agent 来跑，启动时加 `--agent <名字>`，或者在 `settings.json` 里写 `"agent": "<名字>"`；两个都有时命令行赢。名字就是生效的那个子 agent 的名字（插件带的写 `插件:名字`），内置的 Explore、Plan、general-purpose 也能选。
+
+- **提示词**：agent 正文整段替换 GLaDOS 自己的开发者指令；运行时约定、模型分档说明、`environment` 段和 `GLADOS.md` 这类说明文件照旧带上。
+- **工具**：按定义里的 `tools` / `disallowedTools` 限制；没写 `tools` 就是全部工具。想让它还能派子 agent，`tools` 里要写 `Agent`。
+- **模型和强度**：定义里的 `model`、`effort` 生效；写 `inherit` 或不写就跟主对话一样。
+- **名字写错**：启动时直接报错，不会悄悄用默认的。
+- **恢复会话**：会话记着自己用的哪个 agent，`--resume` / `--continue` 不带 `--agent` 也按它恢复（工具、模型和提示词都回来）。定义已经删掉了就退回默认工具继续，并警告一句。恢复时又显式给了 `--agent` 的，这一次的工具和模型按给的来，但会话里的系统提示词和记下的 agent 都不变，下次恢复还是原来那个。
+- **昵称**：界面上还是 GLaDOS，命令行启动标题里多一个 `@名字`；宿主应用的 `session/open` 也能传 `agent`。
+
 ## 自定义斜杠命令
 
 把常用的提示词存成文件 `commands/<名字>.md`，以后输入 `/名字` 就会把正文当作提示词发出去。子目录会成为名字的一部分，比如 `commands/frontend/component.md` 对应 `/frontend:component`。
