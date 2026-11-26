@@ -107,9 +107,8 @@ func ListMarketplaces(cfg *config.Config) ([]Marketplace, error) {
 	return out, nil
 }
 
-var githubRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-
 // parseSource 认 owner/repo、git 地址、本地目录和 anthropic-plugin-directory；git 的可以用 #ref 指定分支或标签。
+// 地址只收 https://、ssh:// 和 file://（用户自己机器上的仓库）：明文 http:// 会被中间人换掉市场内容，和插件源一样不收。
 func parseSource(s string) (Source, error) {
 	if s == DirectoryName {
 		return Source{Source: "plugin-directory", URL: directoryURL}, nil
@@ -126,11 +125,13 @@ func parseSource(s string) (Source, error) {
 		return Source{}, err
 	}
 	switch {
-	case githubRepo.MatchString(src):
+	case isOwnerRepo(src):
 		return Source{Source: "github", Repo: src, Ref: ref}, nil
 	case strings.HasSuffix(src, ".json"):
 		return Source{}, errf("unsupported_source", "a marketplace.json URL is not supported; give the git repository that holds it")
-	case strings.HasPrefix(src, "https://"), strings.HasPrefix(src, "http://"), strings.HasPrefix(src, "ssh://"), strings.HasPrefix(src, "git@"), strings.HasPrefix(src, "file://"):
+	case strings.HasPrefix(src, "http://"):
+		return Source{}, errf("unsupported_source", "%s uses plain http://, which anyone on the way can rewrite; use https:// or a local directory", src)
+	case strings.HasPrefix(src, "https://"), strings.HasPrefix(src, "ssh://"), strings.HasPrefix(src, "git@"), strings.HasPrefix(src, "file://"):
 		return Source{Source: "git", URL: src, Ref: ref}, nil
 	}
 	return Source{}, errf("unsupported_source", "cannot tell what %q is: use owner/repo, a git URL, a local directory or %s", s, DirectoryName)
@@ -273,6 +274,9 @@ func updateOne(ctx context.Context, m Marketplace) error {
 		return refreshDirectory(ctx, m.InstallLocation)
 	case "directory":
 		_, err := readCatalog(m.InstallLocation)
+		return err
+	}
+	if err := checkRef(m.Source.Ref, ""); err != nil { // 登记文件是外部数据：add 时校验过，这里也要挡一次，ref 会走进 git 的参数位
 		return err
 	}
 	if _, err := git(ctx, m.InstallLocation, "fetch", "--depth", "1", "origin", orHead(m.Source.Ref)); err != nil {

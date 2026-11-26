@@ -70,6 +70,12 @@ var (
 	repoHost  = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 )
 
+// isOwnerRepo 报 s 是不是 owner/repo：正则之外再挡掉 . 和 ..，它们拼出来是 github.com/../x.git 这种地址。
+func isOwnerRepo(s string) bool {
+	owner, repo, ok := strings.Cut(s, "/")
+	return ok && ownerRepo.MatchString(s) && owner != "." && owner != ".." && repo != "." && repo != ".."
+}
+
 // checkRepoURL 只看市场条目给的 git 地址：https:// 和 ssh://（含 git@host:path 写法）放行，
 // file://、ext::、git:// 这些能读本机文件、把参数塞给 ssh、甚至执行命令的传输一律拒绝。
 func checkRepoURL(u string) (string, error) {
@@ -134,7 +140,7 @@ func (e entry) resolve(m Marketplace) (plan, error) {
 	p.ref, p.sha = s.Ref, s.SHA
 	switch s.Source {
 	case "github":
-		if !ownerRepo.MatchString(s.Repo) {
+		if !isOwnerRepo(s.Repo) {
 			return p, errf("invalid", "plugin %s: %q is not an owner/repo", e.Name, s.Repo)
 		}
 		p.url = "https://github.com/" + s.Repo + ".git"
@@ -142,7 +148,7 @@ func (e entry) resolve(m Marketplace) (plan, error) {
 		p.url = s.URL
 	case "git-subdir":
 		p.url, p.sub = s.URL, s.Path
-		if ownerRepo.MatchString(s.URL) {
+		if isOwnerRepo(s.URL) {
 			p.url = "https://github.com/" + s.URL + ".git"
 		}
 	default:

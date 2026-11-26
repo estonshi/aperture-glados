@@ -47,14 +47,29 @@ func checkRef(ref, sha string) error {
 	return nil
 }
 
+// checkFetchURL 是拉取前的兜底，比 checkRepoURL 只多认 file://：本地仓库只读，ref 和 sha 又校验过，
+// 用户自己指定的地址（marketplace add）要用它。ext::、git://、http:// 这些能把参数塞给 git、
+// 执行命令或被中间人换掉内容的传输，不管调用方有没有检查，都挡在拉取之前。
+func checkFetchURL(u string) (string, error) {
+	if strings.HasPrefix(u, "file://") {
+		return u, nil
+	}
+	return checkRepoURL(u)
+}
+
 // fetchRepo 把仓库的一个提交拉到 dir：有 sha 就锁到那个提交，否则取 ref 或默认分支；返回拿到的提交。
 func fetchRepo(ctx context.Context, dir, url, ref, sha string) (string, error) {
+	u, err := checkFetchURL(url)
+	if err != nil {
+		return "", err
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", errf("no_git", "git is not installed; it is needed to fetch marketplaces and plugins")
 	}
 	if err := checkRef(ref, sha); err != nil {
 		return "", err
 	}
+	url = u
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -86,14 +101,19 @@ func fetchRepo(ctx context.Context, dir, url, ref, sha string) (string, error) {
 	return git(ctx, dir, "rev-parse", "HEAD")
 }
 
-// copyTree 把 src 复制到 dst，跳过 .git；符号链接照原样建。
+// copyTree 把 src 复制到 dst，跳过 .git；符号链接照原样建，但只许指向被复制的这棵树里：
+// 插件来自别人的仓库，一条 skills/x -> /etc 的链接就能让插件读到仓库外的文件。
 func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	root, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		if d.Name() == ".git" && p != src {
+		rel, _ := filepath.Rel(root, p)
+		if d.Name() == ".git" && p != root {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -112,12 +132,37 @@ func copyTree(src, dst string) error {
 			if err != nil {
 				return err
 			}
+			if !linkInside(root, p, target) {
+				return errf("invalid", "%s links to %s, which is outside the plugin: a plugin may only link inside itself", filepath.ToSlash(rel), target)
+			}
 			return os.Symlink(target, to)
 		case info.Mode().IsRegular():
 			return copyFile(p, to, info.Mode().Perm())
 		}
 		return nil
 	})
+}
+
+// linkInside 报 p 上的符号链接解析之后还在 root 里；目标不存在（断链）时按字面路径算。
+func linkInside(root, p, target string) bool {
+	t := target
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(p), t)
+	}
+	root, t = filepath.Clean(root), filepath.Clean(t)
+	if real, err := filepath.EvalSymlinks(t); err == nil {
+		t = real
+		if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+			root = realRoot
+		}
+	}
+	return inTree(root, t)
+}
+
+// inTree 报 p 是不是在 dir 里面（按路径算，不跟链接）。
+func inTree(dir, p string) bool {
+	r, err := filepath.Rel(dir, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {

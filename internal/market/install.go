@@ -288,10 +288,7 @@ func isDir(p string) bool {
 
 // inCache 报 p 是不是在插件缓存目录里：installed_plugins.json 是外部数据，里面的路径
 // 不能指到缓存外面去装插件。
-func inCache(cache, p string) bool {
-	r, err := filepath.Rel(cache, p)
-	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
-}
+func inCache(cache, p string) bool { return inTree(cache, p) }
 
 func setOrDrop(rec map[string]any, key, val string) {
 	if val == "" {

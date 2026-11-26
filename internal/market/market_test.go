@@ -250,6 +250,7 @@ func TestParseSource(t *testing.T) {
 		"owner/repo#v2":                        {Source: "github", Repo: "owner/repo", Ref: "v2"},
 		"https://git.example.com/team/mkt.git": {Source: "git", URL: "https://git.example.com/team/mkt.git"},
 		"git@github.com:owner/repo.git#main":   {Source: "git", URL: "git@github.com:owner/repo.git", Ref: "main"},
+		"file:///tmp/mkt":                      {Source: "git", URL: "file:///tmp/mkt"},
 		dir:                                    {Source: "directory", Path: dir},
 		DirectoryName:                          {Source: "plugin-directory", URL: directoryURL},
 	} {
@@ -257,7 +258,7 @@ func TestParseSource(t *testing.T) {
 			t.Errorf("%s: %+v %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"https://x.com/marketplace.json", "just-a-word"} {
+	for _, bad := range []string{"https://x.com/marketplace.json", "just-a-word", "http://git.example.com/team/mkt.git", "../glados-no-such-dir/r"} {
 		if _, err := parseSource(bad); Code(err) != "unsupported_source" {
 			t.Errorf("%s: %v", bad, err)
 		}
@@ -299,6 +300,12 @@ func TestPluginSourceProtocols(t *testing.T) {
 	}
 	if _, err := (entry{Name: "p", Source: src("source", "github", "repo", "o/../r")}).resolve(m); err == nil {
 		t.Error("github repo should be owner/repo")
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "github", "repo", "../r")}).resolve(m); err == nil {
+		t.Error("github repo should not take . or .. as a name")
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "git-subdir", "url", "../r", "path", "sub")}).resolve(m); err == nil {
+		t.Error("git-subdir owner/repo should not take . or .. as a name")
 	}
 	if _, err := (entry{Name: "p", Source: src("source", "url", "url", "ssh://-oProxyCommand=id/o/r.git")}).resolve(m); err == nil {
 		t.Error("ssh host beginning with a dash should be refused")
@@ -348,6 +355,83 @@ func TestFetchRepoRejectsOptionLikeRef(t *testing.T) {
 func TestParseSourceRef(t *testing.T) {
 	if _, err := parseSource("owner/repo#--upload-pack=touch /tmp/x"); Code(err) != "invalid" {
 		t.Errorf("option-like ref: %v", err)
+	}
+}
+
+// 登记文件是外部数据：update 时 ref 也要挡，不能让改过的 known_marketplaces.json 把选项塞进 git。
+func TestUpdateRejectsOptionLikeRef(t *testing.T) {
+	cfg := testConfig(t)
+	known := map[string]Marketplace{"mkt": {
+		Name:            "mkt",
+		Source:          Source{Source: "git", URL: "https://example.com/o/r.git", Ref: "--upload-pack=touch /tmp/x"},
+		InstallLocation: filepath.Join(cfg.ConfigDir, "plugins", "marketplaces", "mkt"),
+	}}
+	if err := writeKnown(cfg, known); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateMarketplace(context.Background(), cfg, "mkt"); Code(err) != "invalid" {
+		t.Errorf("option-like ref in known_marketplaces.json should be refused before git runs: %v", err)
+	}
+}
+
+// 拉取前的兜底：ext::、git://、明文 http:// 和以选项开头的地址都不会走到 git。
+func TestFetchRepoURLValidation(t *testing.T) {
+	needGit(t)
+	dir := t.TempDir()
+	for _, u := range []string{"ext::sh -c touch /tmp/x", "git://example.com/o/r.git", "http://example.com/o/r.git", "--upload-pack=touch /tmp/x"} {
+		if _, err := fetchRepo(context.Background(), filepath.Join(dir, "x"), u, "main", ""); err == nil || Code(err) == "error" {
+			t.Errorf("%q should be refused before git runs: %v", u, err)
+		}
+	}
+}
+
+// 插件里的符号链接只许指向自己这棵树：指向外面的（绝对路径、../、绝对路径链）装不进来。
+func TestCopyTreeSymlinks(t *testing.T) {
+	src := t.TempDir()
+	writeFiles(t, src, map[string]string{"skills/x/SKILL.md": "---\nname: x\ndescription: x\n---\n"})
+	if err := os.Symlink("skills/x", filepath.Join(src, "alias")); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(src, "skills"), filepath.Join(src, "abs")); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := copyTree(src, dst); err != nil {
+		t.Fatalf("links inside the plugin should be kept: %v", err)
+	}
+	if got, err := os.Readlink(filepath.Join(dst, "alias")); err != nil || got != "skills/x" {
+		t.Errorf("relative link %q %v", got, err)
+	}
+
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(src, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTree(src, t.TempDir()); Code(err) != "invalid" {
+		t.Errorf("an absolute link outside the plugin should be refused: %v", err)
+	}
+	if err := os.Remove(filepath.Join(src, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../etc", filepath.Join(src, "skills", "up")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTree(src, t.TempDir()); Code(err) != "invalid" {
+		t.Errorf("a relative link escaping the plugin should be refused: %v", err)
+	}
+}
+
+// owner/repo 里的 . 和 .. 不算名字：它们拼出来是 github.com/../x.git 这种地址。
+func TestOwnerRepo(t *testing.T) {
+	for _, ok := range []string{"o/r", "o/r.git", "anthropics/claude-plugins-official", "o/.github"} {
+		if !isOwnerRepo(ok) {
+			t.Errorf("%q should be owner/repo", ok)
+		}
+	}
+	for _, bad := range []string{"../r", "./r", "o/..", "o/.", "o/r/x", "/r", "o/", "r"} {
+		if isOwnerRepo(bad) {
+			t.Errorf("%q should not be owner/repo", bad)
+		}
 	}
 }
 
