@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/estonshi/aperture-glados/internal/perm"
 	"github.com/estonshi/aperture-glados/internal/potat"
 )
 
@@ -27,6 +28,8 @@ type pump struct {
 	retrying bool   // 发过重试的状态行，下一条消息开始时清掉
 	compact  string // 正在压缩时那张卡的 id
 	compacts int    // 压缩卡的序号
+
+	lastStop *potat.ApprovalResolved // 这一轮主对话最后一条 deny_and_stop 审批：停下这一轮的就是它
 
 	titled     bool               // 这个进程里已经起过标题
 	cancelHint context.CancelFunc // 还没回来的下一句预测，新的一轮开始时取消
@@ -75,6 +78,9 @@ func (p *pump) handle(ev potat.Event) {
 	case *potat.ToolCompleted:
 		p.toolResult(d)
 		return
+	case *potat.ApprovalResolved:
+		p.approvalResolved(d, parent)
+		return
 	case *potat.StepCompleted:
 		p.apiMs += d.DurationMs
 		return
@@ -85,6 +91,7 @@ func (p *pump) handle(ev potat.Event) {
 	switch d := ev.Data.(type) {
 	case *potat.TurnStarted:
 		p.running = true
+		p.lastStop = nil // 一轮一条，上一轮的不算
 		if p.cancelHint != nil {
 			p.cancelHint() // 用户已经发了新消息，预测作废
 			p.cancelHint = nil
@@ -241,6 +248,26 @@ func (p *pump) toolResult(d *potat.ToolCompleted) {
 	p.s.emit(toolResultEvent(d))
 }
 
+// approvalResolved 给被拒绝、取消的调用补一个终态：内核只发 approval.resolved，这类调用没有 tool.completed，宿主的工具卡会一直停在执行中。
+// 主对话的 deny_and_stop 还要记下来，hook_stopped 时用它分辨「用户取消了审批或提问」和「真的被 hook 拦下」。
+func (p *pump) approvalResolved(d *potat.ApprovalResolved, parent string) {
+	if parent == "" && d.Verdict == verdictDenyAndStop {
+		p.lastStop = d // 一批里可能有人被取消、有人被放行，只留停下这一轮的那条
+	}
+	if d.Verdict != verdictDeny && d.Verdict != verdictDenyAndStop {
+		return
+	}
+	if p.plans[d.CallID] {
+		delete(p.plans, d.CallID) // 计划卡的结果本来就不发给 App
+		return
+	}
+	content := "已拒绝"
+	if canceledApproval(d) {
+		content = "已取消，未执行"
+	}
+	p.s.emit(map[string]any{"type": "tool_result", "id": d.CallID, "status": "failed", "isError": true, "content": content})
+}
+
 // toolCallEvent、toolResultEvent 主会话和旁路小窗共用，两边的工具卡才长得一样。
 func toolCallEvent(d *potat.ToolCallCompleted) map[string]any {
 	var input any = json.RawMessage(d.Input)
@@ -333,7 +360,11 @@ func (p *pump) turnEnd(d *potat.TurnCompleted) {
 	case potat.OutcomeInterrupted, potat.OutcomeCanceled, potat.OutcomeDropped:
 		stop = "cancelled"
 	case potat.OutcomeHookStopped:
-		p.s.emit(map[string]any{"type": "error", "message": "被 hook 拦下" + errorDetail(d)})
+		if approverCanceled(p.lastStop) {
+			stop = "cancelled" // 用户取消了审批或提问：审批人本身是审批点上的 hook，这不是被 hook 拦下
+		} else {
+			p.s.emit(map[string]any{"type": "error", "message": "被 hook 拦下" + hookDetail(p.lastStop, d)})
+		}
 	case potat.OutcomeMaxSteps:
 		stop = "error"
 		p.s.emit(map[string]any{"type": "error", "message": "这一轮的步数到了上限"})
@@ -353,6 +384,37 @@ func errorDetail(d *potat.TurnCompleted) string {
 		return "（" + d.Error.Message + "）"
 	}
 	return ""
+}
+
+// potatOS 审批结果的 verdict，取值与 kernel.Verdict 逐字相同。
+const (
+	verdictDeny        = "deny"
+	verdictDenyAndStop = "deny_and_stop"
+)
+
+// canceledApproval 是用户取消了这次审批：Broker 回 deny_and_stop 时用的就是这句理由；这一轮被打断时内核把审批人记成 canceled。
+func canceledApproval(d *potat.ApprovalResolved) bool {
+	return d.Reason == perm.CanceledReason || d.By == "canceled"
+}
+
+// approverCanceled 说这一轮是用户取消了审批或提问才停下的：审批人就是审批点上的 hook，取消也以 hook_stopped 结束。
+func approverCanceled(d *potat.ApprovalResolved) bool {
+	return d != nil && d.Reason == perm.CanceledReason
+}
+
+// hookDetail 说清是哪位审批人、为什么停下这一轮；没有审批人留下的说明时退回这一轮的错误信息。
+func hookDetail(ap *potat.ApprovalResolved, d *potat.TurnCompleted) string {
+	if ap == nil {
+		return errorDetail(d)
+	}
+	who := ap.By
+	if who == "" {
+		who = "审批"
+	}
+	if ap.Reason == "" {
+		return "（" + who + "）"
+	}
+	return "（" + who + "：" + ap.Reason + "）"
 }
 
 func blocksText(content []potat.Block) string {

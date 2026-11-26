@@ -56,7 +56,7 @@ GLADOS_API_KEY=... glados serve --stdio --enable-bash --config-dir ~/.config/gla
 | 方法 | 作用 |
 |---|---|
 | `session/send` | 参数 `{messageId, text, images?, interrupt?}`，发送一条消息。`messageId` 由你生成，回退、分叉、已读状态都按它来对应；`interrupt: true` 表示先打断当前这一轮再发送 |
-| `session/respondPermission` | 参数 `{requestId, outcome}`，回答审批请求 |
+| `session/respondPermission` | 参数 `{requestId, outcome}`，回答审批请求。`outcome` 是 `{outcome: "selected"\|"cancelled", optionId?, answers?, updatedInput?}`：`answers` 是提问的回答（问题原文 → 选中项），`updatedInput` 是修正后的调用参数，两者会合在一起交给工具 |
 | `session/cancel` | 停止当前这一轮 |
 | `session/setPermissionMode` | 切换权限模式；被公司策略禁止时返回错误 `-32001` |
 | `session/setConfig` | 参数 `{kind: "model" \| "effort" \| "window", value}`。换模型和思考强度从下一轮生效，换窗口从下一次模型调用生效 |
@@ -98,7 +98,7 @@ GLaDOS 通过 `event` 通知推送事件，`params` 就是一个事件对象：
   - `side_event`：带 `live` 编号的旁路提问里产生的工具卡片，结构是 `{rid, event}`；
   - `notice`：结构化通知，比如公司公告；
   - `anomaly`：模型的输出疑似在重复。
-- **审批**：收到 `permission_request` 后，把它挂到 `toolCallId` 对应的工具卡片上去问用户，再调用 `session/respondPermission` 回答。5 分钟内没有回答，按拒绝处理；时长由 `GLADOS_APPROVAL_TIMEOUT_MS` 决定，`0` 表示一直等。
+- **审批**：收到 `permission_request` 后，把它挂到 `toolCallId` 对应的工具卡片上去问用户，再调用 `session/respondPermission` 回答。5 分钟内没有回答，按拒绝处理；时长由 `GLADOS_APPROVAL_TIMEOUT_MS` 决定，`0` 表示一直等。被拒绝、取消的调用随后会收到一条 `tool_result`（`status: "failed"`，内容是「已拒绝」或「已取消，未执行」），工具卡不会停在执行中；用户取消提问或审批时，这一轮的 `done` 里 `stopReason` 是 `cancelled`，不会报「被 hook 拦下」。
 - **原生事件**：`initialize` 时开启了 `rawEvents`，还会额外收到 `potatos/event` 通知，内容是内核的原生事件，供调试使用。
 
 ## 错误码

@@ -203,4 +203,12 @@ func TestExitPlanApproval(t *testing.T) {
 	if d, _ := b.Approve(ctx, ask); string(d.UpdatedInput) != `{"answers":{"Q?":"A"},"questions":[]}` {
 		t.Errorf("answers must reach the tool input: %s", d.UpdatedInput)
 	}
+
+	// 宿主改过参数时，回答要合进改过的参数，不能合进原始参数把修正盖掉。
+	fix := &Broker{Ask: func(context.Context, Question) (Answer, error) {
+		return Answer{Option: "allow_once", UpdatedInput: json.RawMessage(`{"questions":[{"question":"Q2"}]}`), Answers: map[string]string{"Q2": "A"}}, nil
+	}}
+	if d, _ := fix.Approve(ctx, req("AskUserQuestion", `{"questions":"broken"}`)); string(d.UpdatedInput) != `{"answers":{"Q2":"A"},"questions":[{"question":"Q2"}]}` {
+		t.Errorf("answers must be merged into the corrected input: %s", d.UpdatedInput)
+	}
 }

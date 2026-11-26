@@ -47,6 +47,9 @@ type Answer struct {
 
 const defaultTimeout = 5 * time.Minute
 
+// CanceledReason 是用户取消审批时 Broker 给的理由；协议层靠它把这一轮认成「已取消」，不报「被 hook 拦下」。
+const CanceledReason = "The user canceled."
+
 // Broker 是挂给内核的审批者：超时、ctx、panic 防护、「始终允许」都在这里，问人交给 Ask（dev-docs/06-permissions.md §6.3–6.5）。
 type Broker struct {
 	Ask         func(ctx context.Context, q Question) (Answer, error)
@@ -179,7 +182,7 @@ func (b *Broker) Approve(ctx context.Context, req kernel.ApprovalRequest) (dec k
 func (b *Broker) decide(req kernel.ApprovalRequest, q Question, a Answer) kernel.ApprovalDecision {
 	switch a.Option {
 	case "":
-		return kernel.ApprovalDecision{Verdict: kernel.VerdictDenyAndStop, Reason: "The user canceled."}
+		return kernel.ApprovalDecision{Verdict: kernel.VerdictDenyAndStop, Reason: CanceledReason}
 	case "reject_once":
 		if a.Message != "" {
 			return deny(a.Message)
@@ -191,7 +194,11 @@ func (b *Broker) decide(req kernel.ApprovalRequest, q Question, a Answer) kernel
 		d.UpdatedInput = compat.KernelInput(q.Tool, a.UpdatedInput)
 	}
 	if len(a.Answers) > 0 {
-		d.UpdatedInput = withAnswers(req.Call.Input, a.Answers)
+		base := d.UpdatedInput // 宿主修正过参数时，回答要合进修正后的参数，合进原始参数会把修正盖掉（AskUserQuestion 的 questions 常是坏的）
+		if len(base) == 0 {
+			base = req.Call.Input
+		}
+		d.UpdatedInput = withAnswers(base, a.Answers)
 	}
 	if (a.Option == "allow_always" || a.Option == "allow_forever") && len(q.Suggestions) > 0 && !b.ManagedOnly {
 		root := rootID(req)

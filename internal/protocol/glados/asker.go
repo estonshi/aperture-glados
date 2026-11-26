@@ -2,6 +2,7 @@ package glados
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -10,9 +11,10 @@ import (
 
 // outcome 就是 App 的 PermissionOutcome。
 type outcome struct {
-	Outcome  string            `json:"outcome"` // selected | cancelled
-	OptionID string            `json:"optionId"`
-	Answers  map[string]string `json:"answers"`
+	Outcome      string            `json:"outcome"` // selected | cancelled
+	OptionID     string            `json:"optionId"`
+	Answers      map[string]string `json:"answers"`
+	UpdatedInput json.RawMessage   `json:"updatedInput"` // 宿主改过的参数（Claude Code 形状），和 answers 一起交给工具
 }
 
 // asker 发 permission_request，等宿主调 session/respondPermission；超时、取消由 Broker 管。
@@ -61,7 +63,7 @@ func (a *asker) Ask(ctx context.Context, q potat.ApprovalAsk) (potat.ApprovalAns
 		if o.Outcome != "selected" {
 			return potat.ApprovalAnswer{}, nil // 取消：Broker 拒绝并停下这一轮
 		}
-		return potat.ApprovalAnswer{OptionID: o.OptionID, Answers: o.Answers}, nil
+		return potat.ApprovalAnswer{OptionID: o.OptionID, Answers: o.Answers, UpdatedInput: o.UpdatedInput}, nil
 	}
 }
 
