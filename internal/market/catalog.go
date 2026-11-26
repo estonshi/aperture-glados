@@ -3,6 +3,7 @@ package market
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -63,7 +64,33 @@ type plan struct {
 	directory string          // 在线目录里的插件 id
 }
 
-var ownerRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var (
+	ownerRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	scpRepo   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._/-]+$`)
+	repoHost  = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+)
+
+// checkRepoURL 只看市场条目给的 git 地址：https:// 和 ssh://（含 git@host:path 写法）放行，
+// file://、ext::、git:// 这些能读本机文件、把参数塞给 ssh、甚至执行命令的传输一律拒绝。
+func checkRepoURL(u string) (string, error) {
+	if scpRepo.MatchString(u) {
+		return u, nil
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return "", errf("invalid", "repository %q is not a usable git address", u)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "https", "ssh":
+		if !repoHost.MatchString(parsed.Hostname()) {
+			return "", errf("invalid", "repository %q has no usable host", u)
+		}
+		return u, nil
+	case "":
+		return "", errf("unsupported_source", "repository %q is not an https:// or ssh:// address", u)
+	}
+	return "", errf("unsupported_source", "repository %q uses %s://, which glados will not fetch; use https:// or ssh://", u, parsed.Scheme)
+}
 
 // resolve 把市场条目的 source 翻成 plan；npm、pip 这类和市场声明的安装命令不支持。
 func (e entry) resolve(m Marketplace) (plan, error) {
@@ -107,6 +134,9 @@ func (e entry) resolve(m Marketplace) (plan, error) {
 	p.ref, p.sha = s.Ref, s.SHA
 	switch s.Source {
 	case "github":
+		if !ownerRepo.MatchString(s.Repo) {
+			return p, errf("invalid", "plugin %s: %q is not an owner/repo", e.Name, s.Repo)
+		}
 		p.url = "https://github.com/" + s.Repo + ".git"
 	case "url", "git":
 		p.url = s.URL
@@ -121,6 +151,11 @@ func (e entry) resolve(m Marketplace) (plan, error) {
 	if p.url == "" {
 		return p, errf("invalid", "plugin %s: source has no repository", e.Name)
 	}
+	u, err := checkRepoURL(p.url)
+	if err != nil {
+		return p, errf(Code(err), "plugin %s: %v", e.Name, err)
+	}
+	p.url = u
 	return p, nil
 }
 
@@ -180,7 +215,11 @@ func find(m Marketplace, name string) (plan, error) {
 		}
 		for _, p := range c.Plugins {
 			if p.Name == name {
-				return plan{url: p.URL, sha: p.Commit, sub: p.Path, directory: p.ID}, nil
+				u, err := checkRepoURL(p.URL)
+				if err != nil {
+					return plan{}, errf(Code(err), "plugin %s@%s: %v", name, m.Name, err)
+				}
+				return plan{url: u, sha: p.Commit, sub: p.Path, directory: p.ID}, nil
 			}
 		}
 		return plan{}, errf("not_found", "plugin %s is not in %s", name, m.Name)

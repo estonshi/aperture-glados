@@ -129,7 +129,9 @@ func TestMarketplaceInstallLifecycle(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(b.InstallPath, ".claude-plugin", "plugin.json")); err != nil || !strings.Contains(string(raw), `"skills"`) || strings.Contains(string(raw), `"source"`) {
 		t.Errorf("strict:false manifest %s %v", raw, err)
 	}
-	c, err := Install(ctx, cfg, "c@demo", "user")
+	// 市场条目里的 file:// 地址会被协议白名单挡掉（见 TestPluginSourceProtocols），这里直接给 plan
+	// 调 install，覆盖浅拉锁 sha 和只取 sub 子目录这两件事。
+	c, err := install(ctx, cfg, "c", m, plan{url: extURL, sha: extSHA, sub: "pkgs/c"}, "user")
 	if err != nil || c.Version != "3.0.0" || c.Commit != extSHA {
 		t.Fatalf("install c: %+v %v", c, err)
 	}
@@ -230,7 +232,12 @@ func TestLocalAndDirectoryMarkets(t *testing.T) {
 	if len(avail) != 1 || avail[0].PluginID != "sp@"+DirectoryName || avail[0].Tier != "partner" {
 		t.Errorf("available %+v", avail)
 	}
-	res, err = Install(ctx, cfg, "sp", "")
+	// 在线目录给的仓库地址同样要过协议白名单
+	if _, err := Install(ctx, cfg, "sp@"+DirectoryName, ""); Code(err) != "unsupported_source" {
+		t.Errorf("directory plugin with a file:// repository should be refused: %v", err)
+	}
+	// 换个入口直接给 plan，覆盖「锁审核过的提交」本身
+	res, err = install(ctx, cfg, "sp", Marketplace{Name: DirectoryName}, plan{url: repoURL, sha: sha, sub: "sub", directory: "plugin_1"}, "user")
 	if err != nil || res.Version != "2.0.0" || res.Commit != sha {
 		t.Fatalf("install from directory should pin the reviewed commit: %+v %v", res, err)
 	}
@@ -254,6 +261,55 @@ func TestParseSource(t *testing.T) {
 		if _, err := parseSource(bad); Code(err) != "unsupported_source" {
 			t.Errorf("%s: %v", bad, err)
 		}
+	}
+}
+
+// 市场条目能指定的仓库地址有限：https:// 和 ssh:// 放行，file://、ext::、git:// 这些
+// 能读本机文件或执行命令的传输不行；git-subdir 的 owner/repo 才改写成 github 地址。
+func TestPluginSourceProtocols(t *testing.T) {
+	src := func(kv ...string) json.RawMessage {
+		m := map[string]string{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		b, _ := json.Marshal(m)
+		return b
+	}
+	m := Marketplace{}
+	for _, u := range []string{"https://github.com/o/r.git", "ssh://git@example.com:2222/o/r.git", "git@github.com:o/r.git"} {
+		p, err := (entry{Name: "p", Source: src("source", "url", "url", u)}).resolve(m)
+		if err != nil || p.url != u {
+			t.Errorf("%s: %+v %v", u, p, err)
+		}
+	}
+	for _, u := range []string{"file:///Users/victim/.ssh", "ext::sh -c touch /tmp/pwned", "git://example.com/o/r.git", "http://example.com/o/r.git", "--upload-pack=touch /tmp/pwned"} {
+		if _, err := (entry{Name: "p", Source: src("source", "git", "url", u)}).resolve(m); err == nil {
+			t.Errorf("%s should be refused", u)
+		}
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "url", "url", "file:///tmp/r")}).resolve(m); Code(err) != "unsupported_source" {
+		t.Errorf("file:// should be unsupported_source: %v", err)
+	}
+	p, err := (entry{Name: "p", Source: src("source", "git-subdir", "url", "o/r", "path", "sub")}).resolve(m)
+	if err != nil || p.url != "https://github.com/o/r.git" || p.sub != "sub" {
+		t.Errorf("git-subdir owner/repo: %+v %v", p, err)
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "git-subdir", "url", "file:///tmp/r", "path", "sub")}).resolve(m); err == nil {
+		t.Error("git-subdir with a file:// url should be refused")
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "github", "repo", "o/../r")}).resolve(m); err == nil {
+		t.Error("github repo should be owner/repo")
+	}
+	if _, err := (entry{Name: "p", Source: src("source", "url", "url", "ssh://-oProxyCommand=id/o/r.git")}).resolve(m); err == nil {
+		t.Error("ssh host beginning with a dash should be refused")
+	}
+}
+
+// ref/sha 不能变成 git 的选项。
+func TestFetchRepoRejectsOptionLikeRef(t *testing.T) {
+	needGit(t)
+	if _, err := fetchRepo(context.Background(), t.TempDir(), "https://example.com/o/r.git", "--upload-pack=touch /tmp/x", ""); Code(err) != "invalid" {
+		t.Errorf("option-like ref: %v", err)
 	}
 }
 

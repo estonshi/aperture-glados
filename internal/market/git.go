@@ -29,10 +29,21 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// plainRef 挡掉形如 --upload-pack=… 的 ref/sha：git 的选项和参数可以混排，市场条目里的
+// 名字不能有机会变成 git 的参数。
+func plainRef(s string) bool {
+	return s == "" || (!strings.HasPrefix(s, "-") && !strings.ContainsAny(s, " \t\n\r"))
+}
+
 // fetchRepo 把仓库的一个提交拉到 dir：有 sha 就锁到那个提交，否则取 ref 或默认分支；返回拿到的提交。
 func fetchRepo(ctx context.Context, dir, url, ref, sha string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", errf("no_git", "git is not installed; it is needed to fetch marketplaces and plugins")
+	}
+	for _, r := range []string{ref, sha} {
+		if !plainRef(r) {
+			return "", errf("invalid", "%q is not a usable git ref", r)
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
