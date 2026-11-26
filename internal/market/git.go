@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -29,10 +30,21 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// plainRef 挡掉形如 --upload-pack=… 的 ref/sha：git 的选项和参数可以混排，市场条目里的
-// 名字不能有机会变成 git 的参数。
-func plainRef(s string) bool {
-	return s == "" || (!strings.HasPrefix(s, "-") && !strings.ContainsAny(s, " \t\n\r"))
+var (
+	refName   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40,64}$`)
+)
+
+// checkRef 把 ref 和 sha 当纯值：git 的选项和参数可以混排，市场条目里的名字不能有机会
+// 变成 --upload-pack=… 这类参数。ref 只认普通分支/标签名，sha 只认完整的提交号。
+func checkRef(ref, sha string) error {
+	if ref != "" && (!refName.MatchString(ref) || strings.HasPrefix(ref, "-")) {
+		return errf("invalid", "%q is not a usable git ref", ref)
+	}
+	if sha != "" && !commitSHA.MatchString(sha) {
+		return errf("invalid", "%q is not a full commit sha", sha)
+	}
+	return nil
 }
 
 // fetchRepo 把仓库的一个提交拉到 dir：有 sha 就锁到那个提交，否则取 ref 或默认分支；返回拿到的提交。
@@ -40,10 +52,8 @@ func fetchRepo(ctx context.Context, dir, url, ref, sha string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", errf("no_git", "git is not installed; it is needed to fetch marketplaces and plugins")
 	}
-	for _, r := range []string{ref, sha} {
-		if !plainRef(r) {
-			return "", errf("invalid", "%q is not a usable git ref", r)
-		}
+	if err := checkRef(ref, sha); err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

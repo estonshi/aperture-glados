@@ -305,10 +305,48 @@ func TestPluginSourceProtocols(t *testing.T) {
 	}
 }
 
-// ref/sha 不能变成 git 的选项。
+// ref/sha 只能是普通分支名和完整提交号，不能变成 git 的选项（--upload-pack=… 会执行命令）。
+func TestGitRefValidation(t *testing.T) {
+	for _, ok := range []struct{ ref, sha string }{
+		{"", ""},
+		{"main", ""},
+		{"refs/tags/v1.0.0", ""},
+		{"feature/foo-bar_baz", ""},
+		{"", "0123456789abcdef0123456789abcdef01234567"},
+		{"v1", "0123456789abcdef0123456789abcdef01234567"},
+	} {
+		if err := checkRef(ok.ref, ok.sha); err != nil {
+			t.Errorf("ref %q sha %q should pass: %v", ok.ref, ok.sha, err)
+		}
+	}
+	for _, bad := range []struct{ ref, sha string }{
+		{"--upload-pack=touch /tmp/x", ""},
+		{"-u", ""},
+		{"main --upload-pack=touch /tmp/x", ""},
+		{"", "--upload-pack=touch /tmp/x"},
+		{"", "not-a-sha"},
+		{"", "0123456789abcdef0123456789abcdef0123456"}, // 39 位，不是完整提交号
+	} {
+		if err := checkRef(bad.ref, bad.sha); Code(err) != "invalid" {
+			t.Errorf("ref %q sha %q should be refused: %v", bad.ref, bad.sha, err)
+		}
+	}
+}
+
+// 校验要真的挂在拉取前面：ref 形如选项时 git 根本不该被调用。
 func TestFetchRepoRejectsOptionLikeRef(t *testing.T) {
 	needGit(t)
 	if _, err := fetchRepo(context.Background(), t.TempDir(), "https://example.com/o/r.git", "--upload-pack=touch /tmp/x", ""); Code(err) != "invalid" {
+		t.Errorf("option-like ref: %v", err)
+	}
+	if _, err := fetchRepo(context.Background(), t.TempDir(), "https://example.com/o/r.git", "main", "--upload-pack=touch /tmp/x"); Code(err) != "invalid" {
+		t.Errorf("option-like sha: %v", err)
+	}
+}
+
+// 市场地址里的 #ref 也不许写成选项。
+func TestParseSourceRef(t *testing.T) {
+	if _, err := parseSource("owner/repo#--upload-pack=touch /tmp/x"); Code(err) != "invalid" {
 		t.Errorf("option-like ref: %v", err)
 	}
 }

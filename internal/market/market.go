@@ -122,6 +122,9 @@ func parseSource(s string) (Source, error) {
 		return Source{Source: "directory", Path: abs}, err
 	}
 	src, ref, _ := strings.Cut(s, "#")
+	if err := checkRef(ref, ""); err != nil {
+		return Source{}, err
+	}
 	switch {
 	case githubRepo.MatchString(src):
 		return Source{Source: "github", Repo: src, Ref: ref}, nil
