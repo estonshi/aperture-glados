@@ -220,7 +220,7 @@ func install(ctx context.Context, cfg *config.Config, name string, m Marketplace
 	if i, err := pick(cfg, doc, id, scope); err == nil {
 		rec = doc.Plugins[id][i]
 		old, res.Previous = str(rec, "installPath"), str(rec, "version")
-		if res.Previous == res.Version && str(rec, "gitCommitSha") == res.Commit && isDir(old) {
+		if res.Previous == res.Version && str(rec, "gitCommitSha") == res.Commit && inCache(cache, old) && isDir(old) {
 			res.InstallPath, res.Unchanged = old, true
 			res.Settings, err = enable(cfg, id, scope)
 			return res, err
@@ -228,6 +228,9 @@ func install(ctx context.Context, cfg *config.Config, name string, m Marketplace
 		doc.Plugins[id] = append(doc.Plugins[id][:i], doc.Plugins[id][i+1:]...)
 	}
 	res.InstallPath = filepath.Join(cache, m.Name, name, versionDir.ReplaceAllString(res.Version, "-"))
+	if !inCache(cache, res.InstallPath) {
+		return res, errf("invalid", "plugin %s would install outside the plugin cache", id)
+	}
 	if err := os.MkdirAll(filepath.Dir(res.InstallPath), 0o755); err != nil {
 		return res, err
 	}
@@ -281,6 +284,13 @@ func short(sha string) string {
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// inCache 报 p 是不是在插件缓存目录里：installed_plugins.json 是外部数据，里面的路径
+// 不能指到缓存外面去装插件。
+func inCache(cache, p string) bool {
+	r, err := filepath.Rel(cache, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 func setOrDrop(rec map[string]any, key, val string) {

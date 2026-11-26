@@ -115,7 +115,7 @@ func TestPlugin(t *testing.T) {
 func TestInstalledPlugins(t *testing.T) {
 	cfg := testConfig(t)
 	mk := func(name, extra string) string {
-		root := filepath.Join(t.TempDir(), name)
+		root := filepath.Join(cfg.ConfigDir, "plugins", "cache", "m", name, "1.0.0")
 		writeFiles(t, root, map[string]string{
 			".claude-plugin/plugin.json": `{"name":"` + name + `"` + extra + `}`,
 			"commands/run.md":            "RUN " + name,
@@ -123,11 +123,17 @@ func TestInstalledPlugins(t *testing.T) {
 		return root
 	}
 	on, off, dflt, other := mk("on", ""), mk("off", ""), mk("quiet", `,"defaultEnabled":false`), mk("elsewhere", "")
+	evil := filepath.Join(t.TempDir(), "evil")
+	writeFiles(t, evil, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"evil"}`,
+		"commands/run.md":            "RUN evil",
+	})
 	installed, _ := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{
 		"on@m":        []any{map[string]any{"scope": "user", "installPath": on}},
 		"off@m":       []any{map[string]any{"scope": "user", "installPath": off}},
 		"quiet@m":     []any{map[string]any{"scope": "user", "installPath": dflt}},
 		"elsewhere@m": []any{map[string]any{"scope": "project", "projectPath": "/somewhere/else", "installPath": other}},
+		"evil@m":      []any{map[string]any{"scope": "user", "installPath": evil}},
 	}})
 	writeFiles(t, cfg.ConfigDir, map[string]string{
 		"plugins/installed_plugins.json": string(installed),
@@ -143,6 +149,9 @@ func TestInstalledPlugins(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "on:run" {
 		t.Errorf("loaded %v (warnings %v)", got, set.warnings)
+	}
+	if len(set.warnings) != 1 || !strings.Contains(set.warnings[0], "evil@m") {
+		t.Errorf("install path outside cache should warn: %v", set.warnings)
 	}
 }
 

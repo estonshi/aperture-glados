@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // SubagentSpec 是 App 设置里的一个自定义子 agent，字段照 App 的 SubagentSpec。
@@ -37,21 +38,23 @@ func (c *Config) PluginRefs() ([]PluginRef, []string) {
 		out = append(out, PluginRef{Root: d})
 	}
 	for _, k := range c.DirKinds() {
-		refs, err := c.installedPlugins(filepath.Join(k.User, "plugins"))
+		refs, w, err := c.installedPlugins(filepath.Join(k.User, "plugins"))
 		if err != nil {
 			warnings = append(warnings, err.Error())
 		}
+		warnings = append(warnings, w...)
 		out = append(out, refs...)
 	}
 	return out, warnings
 }
 
 // installedPlugins 读 CC 的 installed_plugins.json（v2）：用户级的都算，project / local 级的只算装给这个项目的，同一个插件取最具体的那一条。
-func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
+// installPath 只认 plugins/cache 里的目录：清单是外部数据，指到别处就等于让它给会话装 hook 和 MCP。
+func (c *Config) installedPlugins(dir string) ([]PluginRef, []string, error) {
 	path := filepath.Join(dir, "installed_plugins.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var doc struct {
 		Plugins map[string][]struct {
@@ -61,7 +64,7 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 		} `json:"plugins"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %v", path, err)
+		return nil, nil, fmt.Errorf("%s: %v", path, err)
 	}
 	rank := map[string]int{"local": 3, "project": 2, "user": 1, "": 1}
 	ids := make([]string, 0, len(doc.Plugins))
@@ -70,6 +73,8 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 	}
 	sort.Strings(ids)
 	var out []PluginRef
+	var warnings []string
+	cache := filepath.Join(dir, "cache")
 	for _, id := range ids {
 		best, root, scope := 0, "", ""
 		for _, r := range doc.Plugins[id] {
@@ -89,9 +94,19 @@ func (c *Config) installedPlugins(dir string) ([]PluginRef, error) {
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(dir, root)
 		}
+		if !inDir(cache, root) {
+			warnings = append(warnings, fmt.Sprintf("%s: plugin %s points outside the plugin cache", path, id))
+			continue
+		}
 		out = append(out, PluginRef{Root: root, ID: id, Scope: scope})
 	}
-	return out, nil
+	return out, warnings, nil
+}
+
+// inDir 报 p 是不是在 dir 里面（按路径算，不跟符号链接）。
+func inDir(dir, p string) bool {
+	r, err := filepath.Rel(dir, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 var pluginIDBad = regexp.MustCompile(`[^A-Za-z0-9_-]`)
