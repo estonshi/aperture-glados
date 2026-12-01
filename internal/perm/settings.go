@@ -110,8 +110,14 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 		}
 		l.EnabledPlugins = addEnabled(l.EnabledPlugins, s.EnabledPlugins)
 		l.DisableSkillShell = l.DisableSkillShell || s.DisableSkillShellExecution
-		if !f.Claude && !l.Images.Enabled() { // 整条采用：maxSide 和 onExceed 不跨层拼；Claude Code 的配置不认这一项
-			l.Images = s.Images
+		if !f.Claude { // 整条采用：maxSide 和 onExceed 不跨层拼；Claude Code 的配置不认这一项
+			img, err := parseImagePolicy(s.Images)
+			switch {
+			case err != nil:
+				warnings = append(warnings, fmt.Sprintf("ignoring images in %s: %v", f.Path, err))
+			case !l.Images.Enabled():
+				l.Images = img
+			}
 		}
 		if l.Agent == "" {
 			l.Agent = s.Agent
@@ -125,6 +131,22 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 		}
 	}
 	return l, warnings
+}
+
+// parseImagePolicy 严格解析 images：托管策略和 glados 自己的设置写成别的类型、或者值不合理就报出来，
+// 不像 Claude Code 的配置那样当没写。调用方决定是忽略这一项（各份 settings）还是拒绝启动（托管策略）。
+func parseImagePolicy(raw json.RawMessage) (imaging.Policy, error) {
+	var p imaging.Policy
+	if len(raw) == 0 {
+		return p, nil
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return imaging.Policy{}, err
+	}
+	if err := p.Validate(); err != nil {
+		return imaging.Policy{}, err
+	}
+	return p, nil
 }
 
 func expandDir(d, cwd, home string) string {

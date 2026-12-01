@@ -5,7 +5,6 @@ package imaging
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -24,24 +23,6 @@ const (
 type Policy struct {
 	MaxSide  int64  `json:"maxSide"`
 	OnExceed string `json:"onExceed"`
-}
-
-// UnmarshalJSON 读不懂就当没配：Claude Code 的 settings.json 里也可能有 images 这个键，
-// 形状不一样也不能连累同一份文件里别的设置。
-func (p *Policy) UnmarshalJSON(b []byte) error {
-	*p = Policy{}
-	var v struct {
-		MaxSide  json.Number `json:"maxSide"`
-		OnExceed string      `json:"onExceed"`
-	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		return nil
-	}
-	if n, err := v.MaxSide.Int64(); err == nil && n > 0 {
-		p.MaxSide = n
-	}
-	p.OnExceed = v.OnExceed
-	return nil
 }
 
 // Enabled 表示配了上限；没配就什么都不做。
@@ -73,7 +54,8 @@ type Image struct {
 	Data      []byte
 }
 
-// Apply 处理一张图片：没配上限、量不出尺寸、或者没超限，原样返回；超限就按动作压成一张、切成多张或者报错。
+// Apply 处理一张图片：没配上限、量不出尺寸、或者两个上限都没超，原样返回；超了按动作压成一张、切成多张或者报错。
+// 像素上限按配置，字节上限一直是模型 API 的单张上限：只超字节的图也要处理，不然落盘之后每次请求都会被拒。
 func (p Policy) Apply(img Image) ([]Image, error) {
 	if !p.Enabled() {
 		return []Image{img}, nil
@@ -82,25 +64,44 @@ func (p Policy) Apply(img Image) ([]Image, error) {
 	if err != nil {
 		return []Image{img}, nil // 认不出的格式（比如自己写的图片容器）量不出尺寸，不改动也不拦
 	}
-	if int64(max(w, h)) <= p.MaxSide {
+	overPixels := int64(max(w, h)) > p.MaxSide
+	overBytes := int64(len(img.Data)) > maxEncodedBytes
+	if !overPixels && !overBytes {
 		return []Image{img}, nil
 	}
 	action := p.Action()
 	if action == Fail {
-		return nil, fmt.Errorf("the image is %dx%d, over the %d px limit on the longest side set by images.maxSide", w, h, p.MaxSide)
+		switch {
+		case overPixels && overBytes:
+			return nil, fmt.Errorf("the image is %dx%d and %s, over the %d px longest side and the %s one image may be", w, h, size(int64(len(img.Data))), p.MaxSide, size(maxEncodedBytes))
+		case overPixels:
+			return nil, fmt.Errorf("the image is %dx%d, over the %d px limit on the longest side set by images.maxSide", w, h, p.MaxSide)
+		}
+		return nil, fmt.Errorf("the image is %s, over the %s the model API accepts for one image", size(int64(len(img.Data))), size(maxEncodedBytes))
 	}
 	im, err := decode(img.Data)
 	if err != nil {
 		return nil, fmt.Errorf("%v (images.onExceed is %s)", err, action)
 	}
 	if action == Split {
-		return cut(im, p.MaxSide)
+		return cut(im, p.MaxSide, int64(len(img.Data)))
 	}
 	out, err := fit(im, p.MaxSide)
 	if err != nil {
 		return nil, err
 	}
 	return []Image{out}, nil
+}
+
+// size 把字节数写成好读的大小，报错里用。
+func size(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 // dims 读图片的宽高：标准库能解的直接解，WebP 没有解码器，只能自己读文件头。

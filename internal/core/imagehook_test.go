@@ -7,8 +7,12 @@ import (
 	"image/jpeg"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/message"
+	"github.com/estonshi/aperture-potatos/provider"
+	"github.com/estonshi/aperture-potatos/provider/providertest"
 
 	"github.com/estonshi/aperture-glados/internal/imaging"
 )
@@ -89,4 +93,40 @@ func TestApplyImages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// MCP prompt 这类直接进模型的输入里的图片也要按 images 处理：它不经过工具结果，只挂 PostToolUse 会漏掉。
+func TestPromptImageHonored(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.PermissionMode = "bypassPermissions"
+	writeFiles(t, cfg.ConfigDir, map[string]string{"settings.json": `{"images":{"maxSide":100,"onExceed":"compress"}}`})
+	sp := providertest.NewScriptProvider(provider.APIAnthropicMessages, textSteps("done"))
+	_, sess := buildMCP(t, cfg, sp)
+	in := kernel.Text("look")
+	in.Parts = append(in.Parts, &message.ImageBlock{MediaType: "image/jpeg", Data: noisyJPEG(t, 200, 200)})
+	if _, err := sess.Send(in); err != nil {
+		t.Fatal(err)
+	}
+	var req *provider.Request
+	for i := 0; i < 100 && req == nil; i++ {
+		if reqs := sp.Requests(); len(reqs) > 0 {
+			req = reqs[len(reqs)-1]
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if req == nil {
+		t.Fatal("the model was never called")
+	}
+	for _, m := range req.Messages {
+		for _, b := range m.Content {
+			if img, ok := b.(*message.ImageBlock); ok {
+				if n := longestOf(t, img.Data); n > 100 {
+					t.Fatalf("the prompt image is %d px long, over the 100 limit", n)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("the prompt image never reached the model")
 }

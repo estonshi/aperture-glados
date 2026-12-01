@@ -131,8 +131,8 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		ws.PromptHook(),
 		kernel.WithCommand(mcpCommand(cfg, mcpSt)),
 	}
-	if cfg.Images.Enabled() { // 工具结果里的图片（Read 读的、MCP 返回的）按 images 处理
-		opts = append(opts, imageHook(cfg.Images))
+	if cfg.Images.Enabled() { // 图片按 images 处理：工具结果的图走 PostToolUse，MCP prompt 的图走 UserPromptSubmit
+		opts = append(opts, imageHook(cfg.Images), imagePromptHook(cfg.Images))
 	}
 	opts = append(append(opts, agentOpts...), skillOpts...)
 	if cfg.EnableBash {

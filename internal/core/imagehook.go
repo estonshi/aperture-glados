@@ -23,6 +23,26 @@ func imageHook(p imaging.Policy) kernel.Option {
 	})
 }
 
+// imagePromptHook 处理直接送进模型的那批输入里的图片：MCP prompt（/mcp__server__prompt）把图放进
+// Input.Parts，不经过工具结果，只挂 PostToolUse 会漏掉它。协议层已经处理过的图在这里是空转。
+func imagePromptHook(p imaging.Policy) kernel.Option {
+	return kernel.WithHook(kernel.UserPromptSubmit, "images", func(_ context.Context, in kernel.UserPromptSubmitInput) (kernel.UserPromptSubmitOutput, error) {
+		var updates []kernel.PromptInput
+		for _, pi := range in.Inputs {
+			content, changed := applyImages(p, pi.Parts)
+			if !changed {
+				continue
+			}
+			pi.Parts = content
+			updates = append(updates, pi)
+		}
+		if len(updates) == 0 {
+			return kernel.UserPromptSubmitOutput{}, nil
+		}
+		return kernel.UserPromptSubmitOutput{UpdatedInputs: updates}, nil
+	})
+}
+
 // applyImages 返回处理后的内容，以及内容有没有变（没变就别改写，免得动到别的结果字段）。
 // 处理不了的图片换成一段文字说明，和 potatos 对超限媒体的做法一致：宁可让模型知道图没了，也不能让整轮请求失败。
 func applyImages(p imaging.Policy, in message.Content) (message.Content, bool) {

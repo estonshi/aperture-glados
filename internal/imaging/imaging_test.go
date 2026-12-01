@@ -135,7 +135,7 @@ func TestCutTallAndWide(t *testing.T) {
 		{500, 400, 120, 20}, // 每边 5 块
 	} {
 		src := image.NewRGBA(image.Rect(0, 0, c.w, c.h))
-		out, err := cut(src, int64(c.limit))
+		out, err := cut(src, int64(c.limit), 0)
 		if err != nil {
 			t.Fatalf("%dx%d at %d: %v", c.w, c.h, c.limit, err)
 		}
@@ -190,18 +190,34 @@ func TestApplyUnknownSize(t *testing.T) {
 	}
 }
 
-// 读不懂的形状当没配，不能连累同一份 settings 里别的字段。
-func TestPolicyUnmarshal(t *testing.T) {
-	for _, body := range []string{`{"maxSide":1568,"onExceed":"split"}`, `{"maxSide":"8k"}`, `true`, `[]`} {
-		var p Policy
-		if err := p.UnmarshalJSON([]byte(body)); err != nil {
-			t.Fatalf("%s: %v", body, err)
-		}
+// 像素没超、只有字节超了也要处理：模型 API 对单张图片只认 5 MiB，放过去整个请求都会被拒。
+func TestApplyOverBytesOnly(t *testing.T) {
+	in := Image{MediaType: "image/png", Data: noise(t, 1200, 1200, true)}
+	if len(in.Data) <= 5<<20 {
+		t.Fatalf("the test image is %d bytes, it has to exceed 5 MiB", len(in.Data))
 	}
-	var p Policy
-	_ = p.UnmarshalJSON([]byte(`{"maxSide":1568,"onExceed":"split"}`))
-	if p.MaxSide != 1568 || p.OnExceed != Split {
-		t.Errorf("got %+v", p)
+	const limit = 2000 // 像素上限比这张图大，只有字节超
+	if _, err := (Policy{MaxSide: limit}).Apply(in); err == nil || !strings.Contains(err.Error(), "MiB") {
+		t.Fatalf("got %v, want an error about the 5 MiB the API accepts", err)
+	}
+	out, err := Policy{MaxSide: limit, OnExceed: Compress}.Apply(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || len(out[0].Data) > 5<<20 {
+		t.Fatalf("compress: %d images, %d bytes", len(out), len(out[0].Data))
+	}
+	pieces, err := Policy{MaxSide: limit, OnExceed: Split}.Apply(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pieces) < 2 {
+		t.Fatalf("split: got %d pieces, want the oversized image cut up", len(pieces))
+	}
+	for i, p := range pieces {
+		if len(p.Data) > 5<<20 {
+			t.Errorf("piece %d is %d bytes, over the 5 MiB the API accepts", i, len(p.Data))
+		}
 	}
 }
 

@@ -75,7 +75,7 @@ type settings struct {
 
 	DisableSkillShellExecution bool `json:"disableSkillShellExecution"`
 
-	Images imaging.Policy `json:"images"` // 进入模型的图片上限和超限动作
+	Images json.RawMessage `json:"images"` // 进入模型的图片上限和超限动作；严格解析，见 parseImagePolicy
 }
 
 // LoadPolicy 依次读这些文件，不存在的跳过；存在却读不懂就报错，调用方不能当没有策略继续跑（fail closed）。
@@ -97,7 +97,9 @@ func LoadPolicy(paths []string) (*Policy, error) {
 		if err != nil {
 			return nil, fmt.Errorf("managed settings %s: %w", path, err)
 		}
-		p.merge(path, s)
+		if err := p.merge(path, s); err != nil {
+			return nil, fmt.Errorf("managed settings %s: %w", path, err)
+		}
 	}
 	return p, nil
 }
@@ -118,7 +120,7 @@ func parseSettings(path string, raw []byte) (settings, error) {
 	return s, json.Unmarshal(raw, &s)
 }
 
-func (p *Policy) merge(path string, s settings) {
+func (p *Policy) merge(path string, s settings) error {
 	p.Sources = append(p.Sources, path)
 	dir := filepath.Dir(path)
 	for _, set := range []struct {
@@ -158,9 +160,14 @@ func (p *Policy) merge(path string, s settings) {
 	}
 	p.EnabledPlugins = addEnabled(p.EnabledPlugins, s.EnabledPlugins)
 	p.DisableSkillShell = p.DisableSkillShell || s.DisableSkillShellExecution
-	if !p.Images.Enabled() { // 整条采用，先读到的优先
-		p.Images = s.Images
+	img, err := parseImagePolicy(s.Images) // 托管策略读不懂就不启动，不能当它没写
+	if err != nil {
+		return err
 	}
+	if !p.Images.Enabled() { // 整条采用，先读到的优先
+		p.Images = img
+	}
+	return nil
 }
 
 // addEnabled 把一份 enabledPlugins 并进来，已经有的不覆盖：先读到的优先级高。

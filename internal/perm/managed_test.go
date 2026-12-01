@@ -47,6 +47,19 @@ func TestLoadPolicyImages(t *testing.T) {
 	}
 }
 
+// 托管策略里的 images 读不懂就不启动：不能静默丢掉公司设的图片限制，回退成不限制。
+func TestLoadPolicyBadImages(t *testing.T) {
+	for _, body := range []string{
+		`{"images":{"maxSide":"3k"}}`,
+		`{"images":{"maxSide":-1}}`,
+		`{"images":true}`,
+	} {
+		if _, err := LoadPolicy([]string{writeFile(t, t.TempDir(), "m.json", body)}); err == nil {
+			t.Errorf("%s: want an error", body)
+		}
+	}
+}
+
 func TestLoadPolicy(t *testing.T) {
 	dir := t.TempDir()
 	plistPath := writeFile(t, dir, "managed.plist", xmlPlist)

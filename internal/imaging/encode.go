@@ -76,11 +76,19 @@ func shrink(w, h int, maxSide int64) (int, int) {
 	return max(nw, 1), max(nh, 1)
 }
 
-// cut 把图切成 rows×cols 块，每块的最长边都不超过 maxSide。
-func cut(src image.Image, maxSide int64) ([]Image, error) {
+// cut 把图切成 rows×cols 块，每块的最长边都不超过 maxSide，字节也要塞得进 API 的上限。
+func cut(src image.Image, maxSide, bytes int64) ([]Image, error) {
 	b := src.Bounds()
 	cols := int(math.Ceil(float64(b.Dx()) / float64(maxSide)))
 	rows := int(math.Ceil(float64(b.Dy()) / float64(maxSide)))
+	// 像素没超、只超字节的图也要切：按字节比例估块数，往长的那条边加格子。
+	for n := int(math.Ceil(float64(bytes) / float64(maxEncodedBytes))); cols*rows < n && cols*rows < maxTiles; {
+		if b.Dx()/cols >= b.Dy()/rows {
+			cols++
+		} else {
+			rows++
+		}
+	}
 	if cols*rows > maxTiles {
 		return nil, fmt.Errorf("cannot split a %dx%d image into pieces with a %d px longest side: it would take more than %d pieces", b.Dx(), b.Dy(), maxSide, maxTiles)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -79,6 +80,19 @@ func TestLoadSettingsImages(t *testing.T) {
 	// 兼容模式下 glados 自己的设置仍然赢。
 	if l, _ := LoadSettings([]SettingsFile{{Path: user}, {Path: cc, Claude: true}}, dir, dir); l.Images.MaxSide != 2000 {
 		t.Errorf("got %+v, want glados's own 2000", l.Images)
+	}
+}
+
+// glados 自己的 settings 里 images 写错：只忽略这一项并警告，同一份文件里的规则照常生效。
+func TestLoadSettingsBadImages(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(p, []byte(`{"images":{"maxSide":"3k"},"permissions":{"deny":["Bash(rm *)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, warnings := LoadSettings([]SettingsFile{{Path: p}}, dir, dir)
+	if l.Images.Enabled() || len(l.Rules) != 1 || len(warnings) != 1 || !strings.Contains(warnings[0], "images") {
+		t.Errorf("images %+v, rules %v, warnings %q", l.Images, l.Rules, warnings)
 	}
 }
 
