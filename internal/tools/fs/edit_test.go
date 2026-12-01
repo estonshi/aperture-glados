@@ -13,6 +13,8 @@ import (
 	"github.com/estonshi/aperture-potatos/message"
 	"github.com/estonshi/aperture-potatos/provider"
 	"github.com/estonshi/aperture-potatos/provider/providertest"
+
+	"github.com/estonshi/aperture-glados/internal/imaging"
 )
 
 func call(t *testing.T, tool kernel.Tool, in string) (string, bool) {
@@ -67,13 +69,13 @@ func TestWrite(t *testing.T) {
 	if got, isErr := call(t, Write(ws), `{"file_path":"old.txt","content":"y"}`); !isErr || !strings.Contains(got, "has not been read yet") {
 		t.Fatalf("overwrite unread: %q %v", got, isErr)
 	}
-	call(t, Read(ws), `{"file_path":"old.txt"}`)
+	call(t, Read(ws, imaging.Policy{}), `{"file_path":"old.txt"}`)
 	time.Sleep(10 * time.Millisecond)
 	mustWrite(t, filepath.Join(dir, "old.txt"), "changed elsewhere")
 	if got, isErr := call(t, Write(ws), `{"file_path":"old.txt","content":"y"}`); !isErr || !strings.Contains(got, "has changed since you last read it") {
 		t.Fatalf("overwrite stale: %q %v", got, isErr)
 	}
-	call(t, Read(ws), `{"file_path":"old.txt"}`)
+	call(t, Read(ws, imaging.Policy{}), `{"file_path":"old.txt"}`)
 	if _, isErr := call(t, Write(ws), `{"file_path":"old.txt","content":"y"}`); isErr || mustRead(t, filepath.Join(dir, "old.txt")) != "y" {
 		t.Fatal("overwrite after read failed")
 	}
@@ -90,7 +92,7 @@ func TestEdit(t *testing.T) {
 	if got, isErr := call(t, Edit(ws), `{"file_path":"f.go","old_string":"return 1","new_string":"return 2"}`); !isErr || !strings.Contains(got, "has not been read yet") {
 		t.Fatalf("unread: %q", got)
 	}
-	call(t, Read(ws), `{"file_path":"f.go"}`)
+	call(t, Read(ws, imaging.Policy{}), `{"file_path":"f.go"}`)
 
 	cases := []struct{ name, in, want string }{
 		{"not unique", `{"file_path":"f.go","old_string":"return 1","new_string":"return 2"}`, "old_string appears 2 times in f.go (lines 2, 6). Include more surrounding lines"},
@@ -123,7 +125,7 @@ func TestEditCRLF(t *testing.T) {
 	ws, dir := newWS(t)
 	p := filepath.Join(dir, "w.txt")
 	mustWrite(t, p, "one\r\ntwo\r\nthree\r\n")
-	call(t, Read(ws), `{"file_path":"w.txt"}`)
+	call(t, Read(ws, imaging.Policy{}), `{"file_path":"w.txt"}`)
 	if got, isErr := call(t, Edit(ws), `{"file_path":"w.txt","old_string":"one\ntwo","new_string":"1\n2"}`); isErr {
 		t.Fatalf("crlf edit: %q", got)
 	}
@@ -136,7 +138,7 @@ func TestReadImage(t *testing.T) {
 	ws, dir := newWS(t)
 	png := []byte("\x89PNG\r\n\x1a\nfake")
 	mustWrite(t, filepath.Join(dir, "pic.PNG"), string(png))
-	res, err := Read(ws).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(`{"file_path":"pic.PNG"}`))
+	res, err := Read(ws, imaging.Policy{}).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(`{"file_path":"pic.PNG"}`))
 	if err != nil || res.IsError || len(res.Content) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -157,7 +159,7 @@ func TestSnapshotRevert(t *testing.T) {
 		toolSteps("c1", "Read", `{"file_path":"keep.txt"}`), toolSteps("c2", "Edit", `{"file_path":"keep.txt","old_string":"v1","new_string":"v2"}`), textSteps("ok"),
 		toolSteps("c3", "Edit", `{"file_path":"keep.txt","old_string":"v2","new_string":"v3"}`), toolSteps("c4", "Write", `{"file_path":"new/made.txt","content":"x\n"}`), textSteps("ok"))
 	ag, err := kernel.New(kernel.WithModel(provider.ModelRef{Provider: sp, Model: "m"}),
-		kernel.WithTool(Read(ws)), kernel.WithTool(Write(ws)), kernel.WithTool(Edit(ws)))
+		kernel.WithTool(Read(ws, imaging.Policy{})), kernel.WithTool(Write(ws)), kernel.WithTool(Edit(ws)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,13 +243,13 @@ func TestExtraDirs(t *testing.T) {
 	if got, isErr := call(t, Write(ws), `{"file_path":"`+p+`","content":"one\n"}`); isErr || !strings.Contains(got, "Created") {
 		t.Fatalf("write in extra dir: %q", got)
 	}
-	if got, isErr := call(t, Read(ws), `{"file_path":"`+p+`"}`); isErr || got != "     1\tone\n" {
+	if got, isErr := call(t, Read(ws, imaging.Policy{}), `{"file_path":"`+p+`"}`); isErr || got != "     1\tone\n" {
 		t.Fatalf("read in extra dir: %q", got)
 	}
 	if got, isErr := call(t, Edit(ws), `{"file_path":"`+p+`","old_string":"one","new_string":"two"}`); isErr {
 		t.Fatalf("edit in extra dir: %q", got)
 	}
-	if got, isErr := call(t, Read(ws), `{"file_path":"`+filepath.Join(t.TempDir(), "x")+`"}`); !isErr || !strings.Contains(got, "outside the working directory and the added directories") {
+	if got, isErr := call(t, Read(ws, imaging.Policy{}), `{"file_path":"`+filepath.Join(t.TempDir(), "x")+`"}`); !isErr || !strings.Contains(got, "outside the working directory and the added directories") {
 		t.Errorf("outside both: %q", got)
 	}
 	if got, isErr := call(t, Write(ws), `{"file_path":"rel.txt","content":"x"}`); isErr || mustRead(t, filepath.Join(main, "rel.txt")) != "x" {

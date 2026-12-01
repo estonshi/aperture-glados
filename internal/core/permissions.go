@@ -86,6 +86,14 @@ func newPermissions(cfg *config.Config, pluginHooks []perm.HookSource) (*permiss
 			cfg.ExtraDirs = append(cfg.ExtraDirs, d) // settings 的 additionalDirectories 和 --add-dir 一样，工作区、Bash、skills 都要看到
 		}
 	}
+	images := layered.Images // images：公司策略整条压过各份 settings 的；都没配就是不限制
+	if policy.Images.Enabled() {
+		images = policy.Images
+	}
+	if err := images.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("settings: %w", err)
+	}
+	cfg.Images = images
 	mode, err := perm.ParseMode(cmp.Or(cfg.PermissionMode, policy.DefaultMode, layered.DefaultMode, string(perm.Default)))
 	if err != nil {
 		return nil, nil, err
@@ -226,7 +234,7 @@ func settingsFiles(cfg *config.Config) []perm.SettingsFile {
 	for _, f := range cfg.SettingsFiles() {
 		project := f.Scope != "user"
 		gated := project && !cfg.Trusted && (f.Scope == "project" || repoSupplied(cfg, f.Path))
-		out = append(out, perm.SettingsFile{Path: f.Path, Anchor: f.Anchor, Project: project, Gated: gated})
+		out = append(out, perm.SettingsFile{Path: f.Path, Anchor: f.Anchor, Project: project, Gated: gated, Claude: f.Claude})
 	}
 	return out
 }

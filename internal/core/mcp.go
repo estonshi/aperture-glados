@@ -234,6 +234,11 @@ func hasHeader(h map[string]string, name string) bool {
 // mcpOptions 照 CC 的环境变量：MCP_TIMEOUT 是起 server 的超时，MAX_MCP_OUTPUT_TOKENS 是结果的上限。
 func mcpOptions(cfg *config.Config, servers []mcp.Server) mcp.Options {
 	o := mcp.Options{Servers: servers, Discovery: mcp.Auto, NativeSearch: true, ContextWindow: cfg.Model.ContextWindow}
+	if cfg.Images.Enabled() {
+		// 配了 images 就放宽 potatos 的媒体上限：超限的图要留给 imageHook 压缩或切开，
+		// 在这一层被换成文字就轮不到它了。留下来的只是防解码吃光内存的保险。
+		o.MaxMediaBytes = maxMCPMediaBytes
+	}
 	if ms, _ := strconv.Atoi(os.Getenv("MCP_TIMEOUT")); ms > 0 {
 		o.ConnectTimeout = time.Duration(ms) * time.Millisecond
 	}
@@ -242,6 +247,9 @@ func mcpOptions(cfg *config.Config, servers []mcp.Server) mcp.Options {
 	}
 	return o
 }
+
+// maxMCPMediaBytes 是 MCP 结果里单张图片的保险丝：比模型 API 的 5 MiB 宽，给 imageHook 留出处理的空间。
+const maxMCPMediaBytes = 32 << 20
 
 // mcpLogHandler 从 potatOS 的告警里认出第一次连接失败：那时还没有会话，状态事件收不到。
 type mcpLogHandler struct {

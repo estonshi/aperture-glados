@@ -15,6 +15,8 @@ import (
 
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/message"
+
+	"github.com/estonshi/aperture-glados/internal/imaging"
 )
 
 const (
@@ -29,7 +31,8 @@ type readIn struct {
 }
 
 // Read 的说明和入参说明是系统提示词的一部分，改之前先跟用户讨论；要尽量简洁（dev-docs/reminders.md 第 1 条）。
-func Read(ws *Workspace) kernel.Tool {
+// images 只在预检里用：配了 images 的会话要把大图读进来交给 PostToolUse 的 imageHook，不能在这里先按 5 MiB 拒掉。
+func Read(ws *Workspace, images imaging.Policy) kernel.Tool {
 	return kernel.NewTool(kernel.ToolSpec{
 		Name: "Read",
 		Description: "Reads a file inside the working directory. Returns up to 2000 numbered lines (cat -n format); use offset and limit for long files. " +
@@ -72,7 +75,7 @@ func Read(ws *Workspace) kernel.Tool {
 			return kernel.ErrorResult("%s is a directory, not a file", in.FilePath), nil
 		}
 		if mt, ok := imageTypes[strings.ToLower(filepath.Ext(loc.Rel))]; ok {
-			return readImage(f, fi, mt, in.FilePath), nil
+			return readImage(f, fi, mt, in.FilePath, images), nil
 		}
 		text, err := numberedLines(f, in.Offset, in.Limit)
 		if err != nil {
@@ -85,12 +88,19 @@ func Read(ws *Workspace) kernel.Tool {
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-// maxImageBytes 是 Anthropic API 单张图片的上限，超了整个请求会被拒。
-const maxImageBytes = 5 << 20
+const (
+	// maxImageBytes 是 Anthropic API 单张图片的上限，超了整个请求会被拒；没配 images.maxSide 时按它先挡。
+	maxImageBytes = 5 << 20
+	// maxImageRead 是配了 images 之后能读进来的文件上限，再大光解码就把内存吃光了。
+	maxImageRead = 64 << 20
+)
 
-func readImage(f *os.File, fi os.FileInfo, mediaType, shown string) kernel.ToolResult {
-	if fi.Size() > maxImageBytes {
+func readImage(f *os.File, fi os.FileInfo, mediaType, shown string, images imaging.Policy) kernel.ToolResult {
+	if !images.Enabled() && fi.Size() > maxImageBytes {
 		return kernel.ErrorResult("%s is %d bytes; images larger than %d bytes cannot be read", shown, fi.Size(), maxImageBytes)
+	}
+	if fi.Size() > maxImageRead {
+		return kernel.ErrorResult("%s is %d bytes; too large to read as an image", shown, fi.Size())
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {

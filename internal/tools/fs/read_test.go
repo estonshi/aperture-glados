@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,11 +11,13 @@ import (
 
 	"github.com/estonshi/aperture-potatos/kernel"
 	"github.com/estonshi/aperture-potatos/message"
+
+	"github.com/estonshi/aperture-glados/internal/imaging"
 )
 
 func runRead(t *testing.T, ws *Workspace, in string) (string, bool) {
 	t.Helper()
-	res, err := Read(ws).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(in))
+	res, err := Read(ws, imaging.Policy{}).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(in))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +75,28 @@ func TestRead(t *testing.T) {
 				t.Errorf("got (%q, error=%v), want it to contain %q with error=%v", got, isErr, c.want, c.isErr)
 			}
 		})
+	}
+}
+
+// 配了 images 的会话要把超过 5 MiB 的图读进来交给 imageHook 压缩，不能在这一层先拒；
+// 没配的时候照旧按模型 API 的单张上限拒绝。
+func TestReadLargeImage(t *testing.T) {
+	ws, dir := newWS(t)
+	mustWrite(t, filepath.Join(dir, "big.png"), string(bytes.Repeat([]byte{0xab}, 6<<20)))
+	read := func(p imaging.Policy) kernel.ToolResult {
+		t.Helper()
+		res, err := Read(ws, p).Call(context.Background(), &kernel.ToolContext{}, json.RawMessage(`{"file_path":"big.png"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := read(imaging.Policy{MaxSide: 3000}); res.IsError || len(res.Content) != 1 {
+		t.Fatalf("with images: %+v", res)
+	} else if _, ok := res.Content[0].(*message.ImageBlock); !ok {
+		t.Fatalf("with images: got %#v, want the image block", res.Content[0])
+	}
+	if res := read(imaging.Policy{}); !res.IsError {
+		t.Fatalf("without images a 6 MiB image is still refused: %+v", res)
 	}
 }

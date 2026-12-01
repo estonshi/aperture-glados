@@ -12,6 +12,7 @@ type SettingsFile struct {
 	Path   string
 	Scope  string // local / project / user
 	Anchor string // 规则里 / 开头的路径相对它：项目级相对 cwd，用户级相对文件所在目录（照 CC）
+	Claude bool   // 来自 Claude Code 的目录：images 这类只有 glados 认识的设置不从它这里读
 }
 
 // SettingsFiles 是要读的 settings.json：glados 自己的全排在 Claude 的前面，冲突时 glados 的为准（dev-docs/reminders.md 第 17 条）。
@@ -19,11 +20,11 @@ func (c *Config) SettingsFiles() []SettingsFile {
 	var out []SettingsFile
 	for _, d := range c.DirKinds() {
 		for _, root := range c.localRoots() {
-			out = append(out, SettingsFile{filepath.Join(root, d.Project, "settings.local.json"), "local", c.Workdir})
+			out = append(out, SettingsFile{filepath.Join(root, d.Project, "settings.local.json"), "local", c.Workdir, d.Claude})
 		}
 		out = append(out,
-			SettingsFile{filepath.Join(c.Workdir, d.Project, "settings.json"), "project", c.Workdir},
-			SettingsFile{filepath.Join(d.User, "settings.json"), "user", d.User})
+			SettingsFile{filepath.Join(c.Workdir, d.Project, "settings.json"), "project", c.Workdir, d.Claude},
+			SettingsFile{filepath.Join(d.User, "settings.json"), "user", d.User, d.Claude})
 	}
 	return out
 }

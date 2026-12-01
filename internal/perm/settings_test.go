@@ -52,6 +52,36 @@ func TestLoadSettingsLayers(t *testing.T) {
 	}
 }
 
+// images 整条采用高优先级的层：maxSide 和 onExceed 不跨层拼；Claude Code 的配置里不认它。
+func TestLoadSettingsImages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	local := write("local.json", `{"images":{"maxSide":1000,"onExceed":"split"}}`)
+	user := write("user.json", `{"images":{"maxSide":2000,"onExceed":"compress"}}`)
+	if l, _ := LoadSettings([]SettingsFile{{Path: local}, {Path: user}}, dir, dir); l.Images.MaxSide != 1000 || l.Images.OnExceed != "split" {
+		t.Errorf("got %+v, want the local layer's 1000/split", l.Images)
+	}
+	if l, _ := LoadSettings([]SettingsFile{{Path: write("empty.json", `{}`)}, {Path: user}}, dir, dir); l.Images.MaxSide != 2000 || l.Images.OnExceed != "compress" {
+		t.Errorf("got %+v, want the user layer's 2000/compress", l.Images)
+	}
+	// Claude Code 的设置里就算有 images（形状还不一定一样）也不认，而且不能因此丢掉同一份文件里别的设置。
+	cc := write("cc.json", `{"images":true,"permissions":{"deny":["Bash(rm *)"]}}`)
+	l, warnings := LoadSettings([]SettingsFile{{Path: cc, Claude: true}}, dir, dir)
+	if l.Images.Enabled() || len(warnings) != 0 || len(l.Rules) != 1 {
+		t.Errorf("images %+v, warnings %q, rules %v", l.Images, warnings, l.Rules)
+	}
+	// 兼容模式下 glados 自己的设置仍然赢。
+	if l, _ := LoadSettings([]SettingsFile{{Path: user}, {Path: cc, Claude: true}}, dir, dir); l.Images.MaxSide != 2000 {
+		t.Errorf("got %+v, want glados's own 2000", l.Images)
+	}
+}
+
 func TestAddAllow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".glados", "settings.local.json")
 	if err := AddAllow(path, []string{"Read", "Edit(./**)"}); err != nil {

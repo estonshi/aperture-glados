@@ -32,6 +32,21 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	return p
 }
 
+// images 也是先读到的优先，整条采用。
+func TestLoadPolicyImages(t *testing.T) {
+	dir := t.TempDir()
+	p, err := LoadPolicy([]string{
+		writeFile(t, dir, "m1.json", `{"images":{"maxSide":100,"onExceed":"compress"}}`),
+		writeFile(t, dir, "m2.json", `{"images":{"maxSide":200,"onExceed":"split"}}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Images.MaxSide != 100 || p.Images.OnExceed != "compress" {
+		t.Errorf("got %+v, want the first file's 100/compress", p.Images)
+	}
+}
+
 func TestLoadPolicy(t *testing.T) {
 	dir := t.TempDir()
 	plistPath := writeFile(t, dir, "managed.plist", xmlPlist)

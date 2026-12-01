@@ -118,7 +118,7 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		kernel.WithStorePolicy(kernel.StoreStrict), // 落盘失败就让这一轮失败，不然 Resume 回来的会话会缺内容
 		kernel.WithLogger(slog.New(mcpLogHandler{slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), mcpSt})),
 		kernel.WithLimits(kernel.Limits{MaxSteps: 200}),
-		kernel.WithTool(fs.Read(ws)),
+		kernel.WithTool(fs.Read(ws, cfg.Images)),
 		kernel.WithTool(fs.Write(ws)),
 		kernel.WithTool(fs.Edit(ws)),
 		kernel.WithTool(search.Glob(ws)),
@@ -130,6 +130,9 @@ func BuildWithProvider(cfg *config.Config, p provider.Provider, extra ...kernel.
 		kernel.WithTool(web.Search()),
 		ws.PromptHook(),
 		kernel.WithCommand(mcpCommand(cfg, mcpSt)),
+	}
+	if cfg.Images.Enabled() { // 工具结果里的图片（Read 读的、MCP 返回的）按 images 处理
+		opts = append(opts, imageHook(cfg.Images))
 	}
 	opts = append(append(opts, agentOpts...), skillOpts...)
 	if cfg.EnableBash {

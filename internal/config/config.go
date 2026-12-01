@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/estonshi/aperture-glados/internal/imaging"
 )
 
 const (
@@ -51,6 +53,9 @@ type Config struct {
 	AllowRules     []string // Claude Code 规则串：App 的 allowRules、CLI 的 --allowedTools
 	DenyRules      []string // CLI 的 --disallowedTools
 	NoHooks        bool     // glados mcp list 只连 server 看状态，照 CC 不跑任何 hook
+
+	// Images 是 settings.json 的 images：进入模型的图片像素上限和超限动作，core 读完设置后填；零值表示不限制。
+	Images imaging.Policy
 }
 
 type ModelConfig struct {

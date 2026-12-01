@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/estonshi/aperture-glados/internal/config"
+	"github.com/estonshi/aperture-glados/internal/imaging"
 	"github.com/estonshi/aperture-glados/internal/potat"
 	"github.com/estonshi/aperture-glados/internal/stdio"
 )
@@ -60,6 +61,7 @@ type server struct {
 	effort     string
 	sideCancel context.CancelFunc
 	closed     bool
+	cfg        *config.Config // 会话的配置：send / sideQuestion 要它的 images 策略
 }
 
 func (s *server) emit(ev map[string]any) { _ = s.conn.Notify("event", ev) }
@@ -365,7 +367,7 @@ func (s *server) open(ctx context.Context, params json.RawMessage) (any, error) 
 		return nil, err
 	}
 	s.mu.Lock()
-	s.ag, s.sess, s.stop, s.pump, s.uuids = ag, sess, stop, pm, uuids
+	s.ag, s.sess, s.stop, s.pump, s.uuids, s.cfg = ag, sess, stop, pm, uuids, cfg
 	s.model, s.effort = ag.ModelName(), ag.ModelEffort() // 主 agent 可能换过模型和强度
 	if p.Suggestions != nil {
 		s.suggest = *p.Suggestions
@@ -407,13 +409,45 @@ func (s *server) emitCommands(sess *potat.Session) {
 }
 
 type sendParams struct {
-	MessageID string `json:"messageId"`
-	Text      string `json:"text"`
-	Images    []struct {
-		MimeType string `json:"mimeType"`
-		Data     string `json:"data"`
-	} `json:"images"`
-	Interrupt bool `json:"interrupt"`
+	MessageID string       `json:"messageId"`
+	Text      string       `json:"text"`
+	Images    []imageParam `json:"images"`
+	Interrupt bool         `json:"interrupt"`
+}
+
+// imageParam 是协议里的一张图片：MIME 类型和 base64 的 data。
+type imageParam struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+// images 是这次会话的图片策略，open 之前是零值（不限制）。
+func (s *server) images() imaging.Policy {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg == nil {
+		return imaging.Policy{}
+	}
+	return s.cfg.Images
+}
+
+// decodeImages 把协议里的图片变成消息里的图片块；超过 images.maxSide 的按配置压缩、切开或报错。
+func decodeImages(policy imaging.Policy, in []imageParam) ([]potat.Image, error) {
+	var out []potat.Image
+	for i, img := range in {
+		data, err := base64.StdEncoding.DecodeString(img.Data)
+		if err != nil {
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "image %d is not base64: %v", i, err)
+		}
+		fitted, err := policy.Apply(imaging.Image{MediaType: img.MimeType, Data: data})
+		if err != nil {
+			return nil, stdio.Errorf(stdio.CodeInvalidParams, "image %d: %v", i, err)
+		}
+		for _, f := range fitted {
+			out = append(out, potat.Image{MediaType: f.MediaType, Data: f.Data})
+		}
+	}
+	return out, nil
 }
 
 func (s *server) send(sess *potat.Session, params json.RawMessage) (any, error) {
@@ -421,14 +455,11 @@ func (s *server) send(sess *potat.Session, params json.RawMessage) (any, error) 
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	in := potat.Input{Text: p.Text, MessageID: p.MessageID, Interrupt: p.Interrupt}
-	for i, img := range p.Images {
-		data, err := base64.StdEncoding.DecodeString(img.Data)
-		if err != nil {
-			return nil, stdio.Errorf(stdio.CodeInvalidParams, "image %d is not base64: %v", i, err)
-		}
-		in.Images = append(in.Images, potat.Image{MediaType: img.MimeType, Data: data})
+	imgs, err := decodeImages(s.images(), p.Images)
+	if err != nil {
+		return nil, err
 	}
+	in := potat.Input{Text: p.Text, MessageID: p.MessageID, Images: imgs, Interrupt: p.Interrupt}
 	// 锚点先发、对应关系记好之前不让 pump 查：立即执行的命令可能先出结果，App 收到锚点前会吞掉 done；轮次开始也可能先于对应关系落盘。
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()

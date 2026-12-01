@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/estonshi/aperture-potatos/kernel"
+
+	"github.com/estonshi/aperture-glados/internal/imaging"
 )
 
 // SettingsFile 是一份要读的 settings.json，按优先级从高到低传进来（dev-docs/reminders.md 第 17 条）。
@@ -19,6 +21,7 @@ type SettingsFile struct {
 	Anchor  string // 规则里 / 开头的路径相对它
 	Project bool   // 项目级：照 CC 不认 bypassPermissions 默认模式
 	Gated   bool   // 项目没被信任：放行规则和额外目录照 CC 不生效
+	Claude  bool   // Claude Code 的配置：images 只认 glados 自己的，它的同名键不管
 }
 
 // HookSource 是一份 settings.json 或一个插件里的 hooks。
@@ -46,6 +49,8 @@ type Layered struct {
 	EnabledPlugins map[string]bool // 各层的 enabledPlugins，高优先级的赢
 
 	DisableSkillShell bool // 任何一层写了 disableSkillShellExecution
+
+	Images imaging.Policy // images：整条采用高优先级的层
 }
 
 // LoadSettings 读各份 settings.json，不存在的跳过；读不懂的照 CC 跳过并警告。cwd、home 给额外目录展开相对路径和 ~。
@@ -105,6 +110,9 @@ func LoadSettings(files []SettingsFile, cwd, home string) (*Layered, []string) {
 		}
 		l.EnabledPlugins = addEnabled(l.EnabledPlugins, s.EnabledPlugins)
 		l.DisableSkillShell = l.DisableSkillShell || s.DisableSkillShellExecution
+		if !f.Claude && !l.Images.Enabled() { // 整条采用：maxSide 和 onExceed 不跨层拼；Claude Code 的配置不认这一项
+			l.Images = s.Images
+		}
 		if l.Agent == "" {
 			l.Agent = s.Agent
 		}

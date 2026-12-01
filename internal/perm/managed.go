@@ -12,6 +12,7 @@ import (
 	"github.com/estonshi/aperture-potatos/kernel"
 	"howett.net/plist"
 
+	"github.com/estonshi/aperture-glados/internal/imaging"
 	"github.com/estonshi/aperture-glados/internal/tools/compat"
 )
 
@@ -34,6 +35,8 @@ type Policy struct {
 	EnabledPlugins map[string]bool // 托管的 enabledPlugins，压过各份 settings
 
 	DisableSkillShell bool // disableSkillShellExecution：skill 正文里的 !`命令` 不跑
+
+	Images imaging.Policy // images：进入模型的图片上限和超限动作
 }
 
 // PolicyRule 带着规则所在文件的目录，/ 开头的路径相对它。
@@ -71,6 +74,8 @@ type settings struct {
 	EnabledPlugins map[string]bool `json:"enabledPlugins"` // 插件 id（名字@市场）→ 开关
 
 	DisableSkillShellExecution bool `json:"disableSkillShellExecution"`
+
+	Images imaging.Policy `json:"images"` // 进入模型的图片上限和超限动作
 }
 
 // LoadPolicy 依次读这些文件，不存在的跳过；存在却读不懂就报错，调用方不能当没有策略继续跑（fail closed）。
@@ -153,6 +158,9 @@ func (p *Policy) merge(path string, s settings) {
 	}
 	p.EnabledPlugins = addEnabled(p.EnabledPlugins, s.EnabledPlugins)
 	p.DisableSkillShell = p.DisableSkillShell || s.DisableSkillShellExecution
+	if !p.Images.Enabled() { // 整条采用，先读到的优先
+		p.Images = s.Images
+	}
 }
 
 // addEnabled 把一份 enabledPlugins 并进来，已经有的不覆盖：先读到的优先级高。
