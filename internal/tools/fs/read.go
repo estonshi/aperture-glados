@@ -50,7 +50,7 @@ func Read(ws *Workspace, images imaging.Policy) kernel.Tool {
 		Concurrency: kernel.Parallel,
 		Timeout:     30 * time.Second,
 	}, func(ctx context.Context, tc *kernel.ToolContext, in readIn) (kernel.ToolResult, error) {
-		loc, err := ws.Resolve(in.FilePath)
+		loc, err := ws.ResolveFile(in.FilePath)
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}

@@ -81,6 +81,24 @@ func (w *Workspace) Resolve(p string) (Loc, error) {
 	return Loc{}, fmt.Errorf("%s is outside the working directory %s", p, w.dirs[0])
 }
 
+// ResolveFile 给 Read / Write / Edit 用：工作区外的路径也给出位置，碰不碰由审批规则问人决定。
+func (w *Workspace) ResolveFile(p string) (Loc, error) {
+	loc, err := w.Resolve(p)
+	if err == nil || p == "" {
+		return loc, err
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(w.dirs[0], p)
+	}
+	p = filepath.Clean(p)
+	vol := filepath.VolumeName(p) + string(filepath.Separator)
+	rel, err := filepath.Rel(vol, p)
+	if err != nil {
+		return Loc{}, err
+	}
+	return Loc{Dir: vol, Rel: rel}, nil
+}
+
 func within(dir, p string) (string, bool) {
 	rel, err := filepath.Rel(dir, p)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

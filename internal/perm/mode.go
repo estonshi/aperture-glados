@@ -73,11 +73,20 @@ func modeRules(m Mode, roots []string) []kernel.ApprovalRule {
 	if m == Bypass {
 		return rs // 不注册别的规则：没有规则命中就是放行；注册 ask 却没有审查者会全被拒（§6.4.4）
 	}
-	add(kernel.RuleAllow, readOnly...)
+	// 写文件工具碰工作区外的路径不放行，落到最后的 ask 问过人再碰；读工作区外不审批。
+	allowInside := func(tools ...string) {
+		for _, t := range tools {
+			rs = append(rs, kernel.ApprovalRule{ID: pre + "allow:" + t, Tool: t, Action: kernel.RuleAllow, Match: func(v kernel.ToolCallView) bool {
+				p, ok := field(v, "file_path")
+				return ok && inRoots(p, roots)
+			}})
+		}
+	}
+	add(kernel.RuleAllow, "Read", "Glob", "Grep", "BashOutput")
 	add(kernel.RuleAllow, builtin...)
 	switch m {
 	case AcceptEdits:
-		add(kernel.RuleAllow, "Write", "Edit")
+		allowInside("Write", "Edit")
 	case Plan:
 		allowed := map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
 		for _, t := range append(append(append([]string{}, readOnly...), builtin...), planAsk...) {

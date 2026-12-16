@@ -64,8 +64,8 @@ func TestRead(t *testing.T) {
 		{"missing", `{"file_path":"nope.txt"}`, "File does not exist", true},
 		{"directory", `{"file_path":"sub"}`, "is a directory", true},
 		{"binary", `{"file_path":"bin"}`, "binary", true},
-		{"dotdot", `{"file_path":"../x"}`, "outside the working directory", true},
-		{"absolute outside", `{"file_path":"` + filepath.Join(outside, "secret") + `"}`, "outside the working directory", true},
+		{"dotdot", `{"file_path":"../x"}`, "File does not exist", true},
+		{"absolute outside", `{"file_path":"` + filepath.Join(outside, "secret") + `"}`, "     1\ts\n", false},
 		{"symlink out", `{"file_path":"link"}`, "Cannot open", true},
 	}
 	for _, c := range cases {

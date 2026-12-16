@@ -34,7 +34,7 @@ func Write(ws *Workspace) kernel.Tool {
 		Concurrency: kernel.Serial,
 		Timeout:     30 * time.Second,
 	}, func(ctx context.Context, tc *kernel.ToolContext, in writeIn) (kernel.ToolResult, error) {
-		loc, err := ws.Resolve(in.FilePath)
+		loc, err := ws.ResolveFile(in.FilePath)
 		if err != nil {
 			return kernel.ErrorResult("%v", err), nil
 		}

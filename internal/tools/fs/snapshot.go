@@ -124,9 +124,9 @@ func (w *Workspace) Revert(sessionID string, groups []string, dryRun bool) (Reve
 	return rep, nil
 }
 
-// revertOne 把一个文件退回快照里的样子；路径重新过一遍 Resolve，工作区外的不碰。
+// revertOne 把一个文件退回快照里的样子；路径重新过一遍 ResolveFile，工作区外问过人改的文件也一起退回。
 func (w *Workspace) revertOne(sessionID, abs string, e snapshotEntry, dir string, dryRun bool, rep *RevertReport) error {
-	loc, err := w.Resolve(abs)
+	loc, err := w.ResolveFile(abs)
 	if err != nil {
 		return err
 	}

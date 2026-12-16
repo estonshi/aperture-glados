@@ -21,8 +21,6 @@ var bashDangers = []struct {
 	{regexp.MustCompile(`\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|perl)\b`), "下载脚本直接执行"},
 	{regexp.MustCompile(`\b(sh|bash|zsh)\s+<\(\s*(curl|wget)\b`), "下载脚本直接执行"},
 	{regexp.MustCompile(`\bbase64\s+(-d|-D|--decode)\b[^;&]*\|\s*(sh|bash|zsh)\b|(^|[\s;&|(])eval\s`), "执行动态拼出来的命令"},
-	{regexp.MustCompile(`\bgit\s+push\b`), "推送到远端"},
-	{regexp.MustCompile(`\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--\s|restore\s|branch\s+-D|stash\s+(drop|clear)|filter-branch|filter-repo|update-ref\s+-d)`), "丢弃改动或改写 git 历史"},
 	{regexp.MustCompile(`\blaunchctl\s+(bootstrap|bootout|load|unload|enable|disable|kickstart|kill|remove|submit)\b`), "改系统后台服务"},
 	{regexp.MustCompile(`\b(systemctl|service)\s+(start|stop|restart|enable|disable|mask)\b|(^|[\s;&|(])crontab\s`), "改系统后台服务或定时任务"},
 	{regexp.MustCompile(`(^|[\s;&|(])(shutdown|reboot|halt|diskutil|mkfs(\.\w+)?|fdisk|csrutil|spctl|tccutil|nvram|pmset)\b|\bdd\b[^;&|]*\bof=`), "系统级操作"},
@@ -62,6 +60,12 @@ func Danger(tool string, input map[string]any, roots []string) string {
 		return writeDanger(file, roots, "改工作目录外的文件")
 	}
 	return ""
+}
+
+// inRoots 是路径落在 dirs 里的某一个下面；相对路径按第一个目录解析，跟文件工具一致。
+func inRoots(file string, dirs []string) bool {
+	abs := absolute(file, dirs)
+	return slices.ContainsFunc(dirs, func(d string) bool { _, ok := withinDir(d, abs); return ok })
 }
 
 func bashDanger(cmd string, roots []string) string {

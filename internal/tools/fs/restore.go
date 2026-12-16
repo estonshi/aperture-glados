@@ -29,7 +29,7 @@ func (w *Workspace) RestoreReads(sessionID string, history []message.Message) {
 				if !ok || b.IsError || b.Outcome != message.OutcomeSuccess {
 					continue
 				}
-				loc, err := w.Resolve(p)
+				loc, err := w.ResolveFile(p)
 				if err != nil {
 					continue
 				}

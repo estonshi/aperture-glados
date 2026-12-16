@@ -79,8 +79,12 @@ func TestWrite(t *testing.T) {
 	if _, isErr := call(t, Write(ws), `{"file_path":"old.txt","content":"y"}`); isErr || mustRead(t, filepath.Join(dir, "old.txt")) != "y" {
 		t.Fatal("overwrite after read failed")
 	}
-	if got, isErr := call(t, Write(ws), `{"file_path":"../escape.txt","content":"y"}`); !isErr || !strings.Contains(got, "outside the working directory") {
-		t.Fatalf("escape: %q %v", got, isErr)
+	elsewhere := filepath.Join(t.TempDir(), "escape.txt")
+	if got, isErr := call(t, Write(ws), `{"file_path":"`+elsewhere+`","content":"y"}`); isErr || !strings.Contains(got, "Created") {
+		t.Fatalf("write outside: %q %v", got, isErr)
+	}
+	if got := mustRead(t, elsewhere); got != "y" {
+		t.Fatalf("outside file = %q, want y", got)
 	}
 }
 
@@ -249,7 +253,7 @@ func TestExtraDirs(t *testing.T) {
 	if got, isErr := call(t, Edit(ws), `{"file_path":"`+p+`","old_string":"one","new_string":"two"}`); isErr {
 		t.Fatalf("edit in extra dir: %q", got)
 	}
-	if got, isErr := call(t, Read(ws, imaging.Policy{}), `{"file_path":"`+filepath.Join(t.TempDir(), "x")+`"}`); !isErr || !strings.Contains(got, "outside the working directory and the added directories") {
+	if got, isErr := call(t, Read(ws, imaging.Policy{}), `{"file_path":"`+filepath.Join(t.TempDir(), "x")+`"}`); !isErr || !strings.Contains(got, "File does not exist") {
 		t.Errorf("outside both: %q", got)
 	}
 	if got, isErr := call(t, Write(ws), `{"file_path":"rel.txt","content":"x"}`); isErr || mustRead(t, filepath.Join(main, "rel.txt")) != "x" {

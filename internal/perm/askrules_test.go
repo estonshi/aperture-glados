@@ -49,6 +49,7 @@ func TestAskRulesBeatAllow(t *testing.T) {
 			var mu sync.Mutex
 			var asked []string
 			modes := NewModes()
+			modes.Roots = []string{"/repo"}
 			b := &Broker{Modes: modes, Base: base, SessionsDir: t.TempDir(), Ask: func(_ context.Context, q Question) (Answer, error) {
 				mu.Lock()
 				defer mu.Unlock()
