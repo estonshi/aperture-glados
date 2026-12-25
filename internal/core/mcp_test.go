@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -339,4 +341,252 @@ func TestMCPEnableClaudeDisabled(t *testing.T) {
 	if err := st.toggle(cfg, "lo", true); !errors.As(err, new(MCPRefusal)) || !strings.Contains(err.Error(), "Claude Code") {
 		t.Errorf("enable: %v", err)
 	}
+}
+
+// slowMCP 是一个只有 slow 工具的 HTTP MCP server：记下每次收到的原始参数并发到 started，然后等 release 或 ctx 取消才返回。
+func slowMCP(t *testing.T, started chan<- map[string]any, release <-chan struct{}, calls *atomic.Int32) *httptest.Server {
+	t.Helper()
+	s := sdk.NewServer(&sdk.Implementation{Name: "slow", Version: "1"}, nil)
+	s.AddTool(&sdk.Tool{Name: "slow", Description: "Runs slowly.", InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)},
+		func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			calls.Add(1)
+			var args map[string]any
+			_ = json.Unmarshal(req.Params.Arguments, &args)
+			started <- args
+			select {
+			case <-release:
+				text, _ := args["text"].(string)
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "slow done: " + text}}}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+	srv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, nil))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func toolSchemaProps(t *testing.T, req *provider.Request, name string) map[string]any {
+	t.Helper()
+	for _, td := range req.Tools {
+		if td.Name == name {
+			var m map[string]any
+			if err := json.Unmarshal(td.InputSchema, &m); err != nil {
+				t.Fatal(err)
+			}
+			props, _ := m["properties"].(map[string]any)
+			return props
+		}
+	}
+	t.Fatalf("tool %s not in request (%d tools)", name, len(req.Tools))
+	return nil
+}
+
+func requestText(req *provider.Request) string {
+	var parts []string
+	for _, m := range req.Messages {
+		parts = append(parts, m.Text())
+	}
+	return strings.Join(parts, "\n")
+}
+
+func recvToolArgs(t *testing.T, started <-chan map[string]any) map[string]any {
+	t.Helper()
+	select {
+	case a := <-started:
+		return a
+	case <-time.After(10 * time.Second):
+		t.Fatal("the MCP tool did not start")
+		return nil
+	}
+}
+
+func runMCPTurn(ctx context.Context, sess *kernel.Session, text string) error {
+	for _, err := range sess.Run(ctx, kernel.Text(text)) {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildMCPCompat 经 BuildWithProvider 装配，让脚本化模型也走 compat 改名（run_in_background ↔ background）。
+func buildMCPCompat(t *testing.T, cfg *config.Config, sp provider.Provider) *kernel.Session {
+	t.Helper()
+	ctx := context.Background()
+	ag, err := BuildWithProvider(cfg, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ag.Close(ctx) })
+	sess, err := ag.NewSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// background 开在某个服务上时：模型可用 run_in_background 自选后台、宿主可把前台调用转后台（不重跑）、跑完另起一轮把结果交给模型；没开的服务照旧。
+func TestMCPBackground(t *testing.T) {
+	t.Run("模型自己选后台", func(t *testing.T) {
+		started := make(chan map[string]any, 4)
+		release := make(chan struct{})
+		var once sync.Once
+		closeRelease := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(closeRelease)
+		var calls atomic.Int32
+		srv := slowMCP(t, started, release, &calls)
+		cfg := testConfig(t)
+		cfg.PermissionMode = "bypassPermissions"
+		mcpConfig(t, cfg, `"bg":{"type":"http","url":"`+srv.URL+`","background":true}`)
+		sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+			toolCallSteps("b1", "mcp__bg__slow", `{"text":"alpha","run_in_background":true}`),
+			textSteps("turn one done"),
+			textSteps("bg handled"))
+		sess := buildMCPCompat(t, cfg, sp)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := runMCPTurn(ctx, sess, "go"); err != nil {
+			t.Fatal(err)
+		}
+		reqs := sp.Requests()
+		if len(reqs) != 2 { // 后台工具还堵在 release 上，第一轮已经跑完，通知那一轮不可能开始
+			t.Fatalf("requests after the first turn: %d, want 2 (the background run must not hold the turn)", len(reqs))
+		}
+		props := toolSchemaProps(t, reqs[0], "mcp__bg__slow")
+		if _, ok := props["run_in_background"]; !ok {
+			t.Errorf("schema properties %v, want run_in_background", props)
+		}
+		if _, ok := props["background"]; ok {
+			t.Errorf("kernel switch name leaked into schema: %v", props)
+		}
+		if res := toolResults(reqs[1])["b1"]; !strings.Contains(res, "started in the background") || strings.Contains(res, "slow done:") {
+			t.Errorf("tool result %q, want an immediate background start", res)
+		}
+		args := recvToolArgs(t, started)
+		if args["text"] != "alpha" {
+			t.Errorf("tool args %v", args)
+		}
+		if _, ok := args["background"]; ok {
+			t.Errorf("background switch reached the MCP server: %v", args)
+		}
+		if _, ok := args["run_in_background"]; ok {
+			t.Errorf("run_in_background reached the MCP server: %v", args)
+		}
+		closeRelease()
+		if _, err := sess.WaitQuiet(ctx); err != nil {
+			t.Fatal(err)
+		}
+		reqs = sp.Requests()
+		if len(reqs) != 3 {
+			t.Fatalf("requests after the background task finished: %d, want 3 (one extra turn)", len(reqs))
+		}
+		if !strings.Contains(requestText(reqs[2]), "slow done: alpha") {
+			t.Errorf("the extra turn did not get the tool result: %s", requestText(reqs[2]))
+		}
+		if calls.Load() != 1 {
+			t.Errorf("tool ran %d times, want 1", calls.Load())
+		}
+	})
+
+	t.Run("宿主中途转后台", func(t *testing.T) {
+		started := make(chan map[string]any, 4)
+		release := make(chan struct{})
+		var once sync.Once
+		closeRelease := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(closeRelease)
+		var calls atomic.Int32
+		srv := slowMCP(t, started, release, &calls)
+		cfg := testConfig(t)
+		cfg.PermissionMode = "bypassPermissions"
+		mcpConfig(t, cfg, `"bg":{"type":"http","url":"`+srv.URL+`","background":true}`)
+		sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+			toolCallSteps("m1", "mcp__bg__slow", `{"text":"beta"}`),
+			textSteps("turn after move"),
+			textSteps("moved bg handled"))
+		sess := buildMCPCompat(t, cfg, sp)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- runMCPTurn(ctx, sess, "go") }()
+		if args := recvToolArgs(t, started); args["text"] != "beta" {
+			t.Fatalf("tool args %v", args)
+		}
+		info, err := sess.BackgroundCall(ctx, "m1")
+		if err != nil {
+			t.Fatalf("BackgroundCall: %v", err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("the foreground turn did not finish after moving the call to background")
+		}
+		if res := toolResults(sp.Requests()[1])["m1"]; !strings.Contains(res, "continues in the background") {
+			t.Errorf("moved call result %q, want it to continue in the background", res)
+		}
+		if info.ID == "" || calls.Load() != 1 {
+			t.Errorf("task %q, calls %d (moving must not re-run the tool)", info.ID, calls.Load())
+		}
+		closeRelease()
+		if _, err := sess.WaitQuiet(ctx); err != nil {
+			t.Fatal(err)
+		}
+		reqs := sp.Requests()
+		if len(reqs) != 3 {
+			t.Fatalf("requests after the moved task finished: %d, want 3", len(reqs))
+		}
+		if !strings.Contains(requestText(reqs[2]), "slow done: beta") {
+			t.Errorf("the extra turn did not get the moved tool's result: %s", requestText(reqs[2]))
+		}
+		if calls.Load() != 1 {
+			t.Errorf("moved tool ran %d times, want 1", calls.Load())
+		}
+	})
+
+	t.Run("没开启的服务不变", func(t *testing.T) {
+		started := make(chan map[string]any, 4)
+		release := make(chan struct{})
+		var once sync.Once
+		closeRelease := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(closeRelease)
+		var calls atomic.Int32
+		srv := slowMCP(t, started, release, &calls)
+		cfg := testConfig(t)
+		cfg.PermissionMode = "bypassPermissions"
+		mcpConfig(t, cfg, `"plain":{"type":"http","url":"`+srv.URL+`"}`)
+		sp := providertest.NewScriptProvider(provider.APIAnthropicMessages,
+			toolCallSteps("p1", "mcp__plain__slow", `{"text":"gamma"}`),
+			textSteps("fg done"))
+		sess := buildMCPCompat(t, cfg, sp)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- runMCPTurn(ctx, sess, "go") }()
+		_ = recvToolArgs(t, started)
+		props := toolSchemaProps(t, sp.Requests()[0], "mcp__plain__slow")
+		if _, ok := props["run_in_background"]; ok {
+			t.Errorf("plain server got run_in_background: %v", props)
+		}
+		if _, err := sess.BackgroundCall(ctx, "p1"); !errors.Is(err, kernel.ErrNotMovable) {
+			t.Errorf("BackgroundCall on plain server: %v, want ErrNotMovable", err)
+		}
+		closeRelease()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("the foreground call did not finish")
+		}
+		if reqs := sp.Requests(); len(reqs) != 2 || !strings.Contains(toolResults(reqs[1])["p1"], "slow done: gamma") {
+			t.Errorf("foreground call result / requests: %d requests, results %v", len(reqs), toolResults(sp.Requests()[1]))
+		}
+		if calls.Load() != 1 {
+			t.Errorf("tool ran %d times, want 1", calls.Load())
+		}
+	})
 }

@@ -261,19 +261,28 @@ func appMCP(list []json.RawMessage) (string, error) {
 	servers := map[string]any{}
 	for _, raw := range list {
 		var m struct {
-			Transport string            `json:"transport"`
-			Name      string            `json:"name"`
-			Command   string            `json:"command"`
-			Args      []string          `json:"args"`
-			Env       map[string]string `json:"env"`
-			URL       string            `json:"url"`
-			Headers   map[string]string `json:"headers"`
+			Transport  string            `json:"transport"`
+			Name       string            `json:"name"`
+			Command    string            `json:"command"`
+			Args       []string          `json:"args"`
+			Env        map[string]string `json:"env"`
+			URL        string            `json:"url"`
+			Headers    map[string]string `json:"headers"`
+			Timeout    int               `json:"timeout"`
+			Background bool              `json:"background"`
 		}
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return "", stdio.Errorf(stdio.CodeInvalidParams, "mcpServers: %v", err)
 		}
 		if _, dup := servers[m.Name]; !dup {
-			servers[m.Name] = map[string]any{"type": m.Transport, "command": m.Command, "args": m.Args, "env": m.Env, "url": m.URL, "headers": m.Headers}
+			entry := map[string]any{"type": m.Transport, "command": m.Command, "args": m.Args, "env": m.Env, "url": m.URL, "headers": m.Headers}
+			if m.Timeout > 0 {
+				entry["timeout"] = m.Timeout
+			}
+			if m.Background {
+				entry["background"] = true
+			}
+			servers[m.Name] = entry
 		}
 	}
 	b, err := json.Marshal(map[string]any{"mcpServers": servers})

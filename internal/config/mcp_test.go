@@ -14,15 +14,15 @@ func TestParseMCPConfig(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "secret")
 	list, w := ParseMCPConfig([]byte(`{"mcpServers":{
 		"my.server":{"type":"streamable-http","url":"https://${MCP_TEST_HOST}/mcp","headers":{"X-Key":"${ANTHROPIC_API_KEY}","X-Def":"${MCP_TEST_UNSET:-fallback}"}},
-		"local":{"command":"npx","args":["-y","${MCP_TEST_UNSET}"],"env":{"K":"${ANTHROPIC_API_KEY}"}},
+		"local":{"command":"npx","args":["-y","${MCP_TEST_UNSET}"],"env":{"K":"${ANTHROPIC_API_KEY}"},"background":true},
 		"broken":{"url":"https://x.invalid"},
 		"`+strings.Repeat("n", 65)+`":{"command":"x"}}}`), "project", "test")
 	if len(w) != 2 || len(list) != 2 {
 		t.Fatalf("servers %+v warnings %q", list, w)
 	}
 	local, remote := list[0], list[1]
-	if local.Name != "local" || local.Type != "stdio" || local.Args[1] != "${MCP_TEST_UNSET}" || local.Env["K"] != "secret" {
-		t.Errorf("stdio: %+v (unset stays as written, a stdio env may use credentials)", local)
+	if local.Name != "local" || local.Type != "stdio" || local.Args[1] != "${MCP_TEST_UNSET}" || local.Env["K"] != "secret" || !local.Background || remote.Background {
+		t.Errorf("stdio: %+v (unset stays as written, a stdio env may use credentials; background %v / %v)", local, local.Background, remote.Background)
 	}
 	if remote.Name != "my_server" || remote.Type != "http" || remote.URL != "https://mcp.example.com/mcp" || remote.Headers["X-Key"] != "" || remote.Headers["X-Def"] != "fallback" {
 		t.Errorf("remote: %+v (credential variables read as empty)", remote)

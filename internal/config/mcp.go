@@ -13,17 +13,18 @@ import (
 
 // MCPServer 是一个 MCP server 的配置，字段照 CC 的 .mcp.json（dev-docs/reminders.md 第 18 条）。
 type MCPServer struct {
-	Name    string            `json:"-"`
-	Type    string            `json:"type"` // stdio / http / sse / ws
-	Command string            `json:"command,omitempty"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	OAuth   *MCPOAuth         `json:"oauth,omitempty"`
-	Timeout int               `json:"timeout,omitempty"` // 一次调用的超时，毫秒
-	Scope   string            `json:"-"`                 // dynamic / managed / project / user / local：项目级的要放行，托管的不过白名单
-	Source  string            `json:"-"`
+	Name       string            `json:"-"`
+	Type       string            `json:"type"` // stdio / http / sse / ws
+	Command    string            `json:"command,omitempty"`
+	Args       []string          `json:"args,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	OAuth      *MCPOAuth         `json:"oauth,omitempty"`
+	Timeout    int               `json:"timeout,omitempty"`    // 一次调用的超时，毫秒
+	Background bool              `json:"background,omitempty"` // 这个服务的工具可以放到后台跑
+	Scope      string            `json:"-"`                    // dynamic / managed / project / user / local：项目级的要放行，托管的不过白名单
+	Source     string            `json:"-"`
 }
 
 // MCPOAuth 是 CC 配置里的 oauth 段：预先注册的客户端和固定的回调端口。

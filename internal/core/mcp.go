@@ -197,7 +197,7 @@ func dedupeMCP(list []config.MCPServer) []config.MCPServer {
 const mcpProtocol = "2025-11-25"
 
 func mcpServer(cfg *config.Config, s config.MCPServer, tokens *tokenStore, state *mcpState) mcp.Server {
-	srv := mcp.Server{Name: s.Name, Prompts: true, ProtocolVersion: mcpProtocol}
+	srv := mcp.Server{Name: s.Name, Prompts: true, ProtocolVersion: mcpProtocol, Background: s.Background}
 	if ms := s.Timeout; ms > 0 {
 		srv.Timeout = time.Duration(ms) * time.Millisecond
 	} else if ms, _ := strconv.Atoi(os.Getenv("MCP_TOOL_TIMEOUT")); ms > 0 {
